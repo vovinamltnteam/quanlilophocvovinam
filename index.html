@@ -289,7 +289,7 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
             <div class="relative">
               <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
-              <input id="searchStudentInput" oninput="renderStudentsTable()" type="text" placeholder="Tìm tên, SĐT, CCCD..."
+              <input id="searchStudentInput" oninput="renderStudentsTable()" type="text" placeholder="Tìm tên, SĐT, CCCD, địa chỉ..."
                 class="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary focus:ring-2 focus:ring-vovinam-primary/20 outline-none" />
             </div>
             <select id="filterBelt" onchange="renderStudentsTable()"
@@ -680,19 +680,21 @@
             <input id="stuPhone" type="tel" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
           </div>
           <div class="sm:col-span-2">
-            <label class="block text-xs font-bold text-slate-700 mb-1">Địa chỉ liên lạc</label>
-            <input id="stuAddress" type="text" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+            <label class="block text-xs font-bold text-slate-700 mb-1">Địa chỉ liên hệ</label>
+            <input id="stuAddress" type="text" placeholder="Số nhà, đường, phường/xã, quận/huyện..."
+              class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Đơn vị / CLB <span class="text-red-500">*</span></label>
-            <input id="stuUnit" type="text" required placeholder="VD: CLB Vovinam Dĩ An" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+            <label class="block text-xs font-bold text-slate-700 mb-1">CLB / Đơn vị <span class="text-red-500">*</span></label>
+            <input id="stuUnit" type="text" required placeholder="vd: CLB Vovinam Dĩ An"
+              class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">Cấp đai hiện tại</label>
             <select id="stuBelt" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:border-vovinam-primary outline-none"></select>
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Trạng thái</label>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Trạng thái học tập</label>
             <select id="stuStatus" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:border-vovinam-primary outline-none">
               <option value="Đang học">Đang học</option>
               <option value="Nghỉ học">Nghỉ học</option>
@@ -1204,7 +1206,7 @@
       document.getElementById('statDiscountStudents').textContent = appData.students.filter(s => Number(s.discount) > 0).length;
 
       const filtered = appData.students.filter(s => {
-        const matchQ = !q || (s.name || '').toLowerCase().includes(q) || (s.phone || '').includes(q) || (s.parentPhone || '').includes(q) || (s.cccd || '').includes(q);
+        const matchQ = !q || (s.name || '').toLowerCase().includes(q) || (s.phone || '').includes(q) || (s.parentPhone || '').includes(q) || (s.cccd || '').includes(q) || (s.address || '').toLowerCase().includes(q);
         return matchQ && (!belt || s.belt === belt) && (!unit || s.unit === unit) && (!status || s.status === status);
       });
 
@@ -1226,26 +1228,9 @@
             <div><span class="text-slate-400">CCCD:</span> ${s.cccd || '---'}</div>
             <div><span class="text-slate-400">PH:</span> <span class="font-semibold">${s.parentPhone || '---'}</span></div>
             ${s.phone ? `<div><span class="text-slate-400">CN:</span> ${s.phone}</div>` : ''}
-          </td>
-          <td class="px-4 py-3">
-            <div class="text-xs font-semibold text-slate-700">${s.unit || '---'}</div>
-            <span class="inline-block mt-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-vovinam-primary">${s.belt}</span>
-          </td>
-          <td class="px-4 py-3 text-right font-semibold ${Number(s.discount) > 0 ? 'text-amber-600' : 'text-slate-400'}">${formatVND(s.discount)}</td>
-          <td class="px-4 py-3 text-center">
-            <button onclick="toggleStudentStatus('${s.id}')" title="${isAdmin ? 'Nhấn để đổi trạng thái' : 'Chỉ Admin mới đổi được'}"
-              class="px-2.5 py-1 rounded-full text-xs font-bold transition ${s.status === 'Đang học' ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-rose-100 text-rose-700 hover:bg-rose-200'}">
-              ${s.status}
-            </button>
-          </td>
-          <td class="px-4 py-3 text-center">
-            <div class="flex items-center justify-center gap-1.5">
-              <button onclick="openStudentModal('${s.id}')" class="p-1.5 rounded-lg bg-slate-100 hover:bg-vovinam-primary hover:text-white text-slate-600 transition" title="Sửa">
-                <i data-lucide="pencil" class="w-4 h-4"></i>
-              </button>
-              ${isAdmin ? `<button onclick="deleteStudent('${s.id}')" class="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-600 transition" title="Xóa">
-                <i data-lucide="trash-2" class="w-4 h-4"></i>
-              </button>` : ''}
+            <div class="flex items-start gap-1 pt-0.5">
+              <i data-lucide="map-pin" class="w-3.5 h-3.5 text-vovinam-primary shrink-0 mt-0.5"></i>
+              <span><span class="text-slate-400">Địa chỉ:</span> ${s.address ? `<span class="font-semibold text-slate-700">${s.address}</span>` : `<span class="italic text-slate-400">Chưa cập nhật</span>`}</span>
             </div>
           </td>
         </tr>
@@ -1330,7 +1315,7 @@
     function downloadStudentTemplate() {
       const ws = XLSX.utils.json_to_sheet([{
         'Họ tên': 'Nguyễn Văn A', 'Ngày sinh': '2010-01-15', 'Số CCCD': '079210000111',
-        'Địa chỉ': 'Dĩ An, TP.HCM', 'SĐT Phụ huynh': '0901112223', 'SĐT Cá nhân': '',
+        'Địa chỉ liên hệ': '123 Lê Lợi, Dĩ An, TP.HCM', 'SĐT Phụ huynh': '0901112223', 'SĐT Cá nhân': '',
         'Đơn vị': 'CLB Vovinam Dĩ An', 'Cấp đai': 'Lam đai', 'Trạng thái': 'Đang học', 'Miễn giảm': 0
       }]);
       const wb = XLSX.utils.book_new();
@@ -1353,7 +1338,7 @@
             appData.students.push({
               id: 'HS' + String(Date.now() + i).slice(-4),
               name: String(name).trim(), dob: String(r['Ngày sinh'] || ''),
-              cccd: String(r['Số CCCD'] || ''), address: String(r['Địa chỉ'] || ''),
+              cccd: String(r['Số CCCD'] || ''), address: String(r['Địa chỉ liên hệ'] || r['Địa chỉ'] || ''),
               parentPhone: String(r['SĐT Phụ huynh'] || ''), phone: String(r['SĐT Cá nhân'] || ''),
               unit: String(r['Đơn vị'] || 'CLB Vovinam Dĩ An'), belt: String(r['Cấp đai'] || 'Tự vệ'),
               status: String(r['Trạng thái'] || 'Đang học'), discount: Number(r['Miễn giảm'] || 0)
@@ -1371,7 +1356,7 @@
     function exportStudentsToExcel() {
       const rows = appData.students.map((s, i) => ({
         'STT': i + 1, 'Mã': s.id, 'Họ tên': s.name, 'Ngày sinh': s.dob, 'CCCD': s.cccd,
-        'Địa chỉ': s.address, 'SĐT PH': s.parentPhone, 'SĐT CN': s.phone, 'CLB': s.unit,
+        'Địa chỉ liên hệ': s.address || '', 'SĐT PH': s.parentPhone, 'SĐT CN': s.phone, 'CLB': s.unit,
         'Cấp đai': s.belt, 'Trạng thái': s.status, 'Miễn giảm': s.discount
       }));
       const wb = XLSX.utils.book_new();
@@ -1627,6 +1612,7 @@
         <div><span class="text-slate-500">Cấp đai:</span> <strong>${s.belt}</strong></div>
         <div><span class="text-slate-500">SĐT PH:</span> <strong>${s.parentPhone || '---'}</strong></div>
         <div><span class="text-slate-500">Kỳ thu:</span> <strong>Tháng ${monthStr}</strong></div>
+        <div class="col-span-2"><span class="text-slate-500">Địa chỉ liên hệ:</span> <strong>${s.address || '---'}</strong></div>
       `;
       document.getElementById('receiptDetailBody').innerHTML = `
         <tr><td class="p-2.5">Học phí cơ bản tháng ${monthStr}</td><td class="p-2.5 text-right font-semibold">${formatVND(BASE_TUITION)}</td></tr>

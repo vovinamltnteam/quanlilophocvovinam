@@ -4,1073 +4,1879 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hệ Thống Quản Lí Học Sinh Vovinam</title>
-  <!-- Tailwind CSS -->
+  <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Font: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- SheetJS (XLSX) CDN -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+
   <script>
     tailwind.config = {
       theme: {
         extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
           colors: {
             vovinam: {
-              dark: '#002855',
-              blue: '#003B73',
-              light: '#0056A6',
+              dark: '#0A2540',
+              primary: '#003366',
+              light: '#004A99',
               gold: '#FACC15',
-              goldDark: '#EAB308'
+              goldHover: '#EAB308',
             }
           }
         }
       }
-    }
+    };
   </script>
-  <!-- React & Babel -->
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
   <style>
-    @media print {
-      .no-print { display: none !important; }
-      body { background: white !important; }
-      .print-only { display: block !important; }
-    }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    }
-    /* Tùy chỉnh thanh cuộn cho bảng */
-    ::-webkit-scrollbar { height: 6px; width: 6px; }
-    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    body { font-family: 'Inter', sans-serif; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 4px; }
     ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+    @media print {
+      body * { visibility: hidden; }
+      #receiptPrintArea, #receiptPrintArea * { visibility: visible; }
+      #receiptPrintArea {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 100%;
+        padding: 20px;
+        background: white !important;
+        box-shadow: none !important;
+        border: none !important;
+      }
+      .no-print { display: none !important; }
+    }
   </style>
 </head>
-<body class="bg-slate-100 text-slate-800 antialiased">
-  <div id="root"></div>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col">
 
-  <script type="text/babel">
-    const { useState, useEffect, useMemo } = React;
+  <!-- Toast Notification Container -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-[9999] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
 
-    // --- DỮ LIỆU & HẰNG SỐ MẶC ĐỊNH ---
-    const BASE_TUITION = 300000;
-    const BELT_LEVELS = [
-      'Tự vệ nhập môn',
-      'Lam đai',
-      'Lam đai nhất cấp',
-      'Lam đai nhị cấp',
-      'Lam đai tam cấp',
-      'Hoàng đai',
-      'Hoàng đai nhất cấp',
-      'Hoàng đai nhị cấp',
-      'Hoàng đai tam cấp',
-      'Chuẩn hồng đai',
-      'Hồng đai'
-    ];
-    const DEFAULT_UNITS = [
-      'Võ đường Trung tâm',
-      'CLB Vovinam Nhà Thiếu Nhi',
-      'CLB Vovinam Trường Quốc Lập',
-      'CLB Vovinam Dĩ An'
-    ];
+  <!-- ======================== MÀN HÌNH ĐĂNG NHẬP ======================== -->
+  <div id="loginScreen" class="min-h-screen flex items-center justify-center bg-gradient-to-br from-vovinam-dark via-vovinam-primary to-[#001F3F] p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden border border-white/10">
+      <div class="bg-vovinam-dark px-6 py-8 text-center relative overflow-hidden">
+        <div class="absolute inset-0 opacity-10 bg-[radial-gradient(#FACC15_1px,transparent_1px)] [background-size:16px_16px]"></div>
+        <div class="relative z-10 flex flex-col items-center">
+          <div class="w-20 h-20 rounded-full bg-white p-1 shadow-lg mb-4 flex items-center justify-center overflow-hidden border-2 border-vovinam-gold">
+            <img id="loginLogoImg" src="" alt="Logo Vovinam" class="w-full h-full object-cover rounded-full hidden" />
+            <div id="loginLogoFallback" class="w-full h-full bg-vovinam-primary rounded-full flex items-center justify-center text-vovinam-gold font-extrabold text-2xl">VVN</div>
+          </div>
+          <h1 class="text-xl sm:text-2xl font-extrabold text-white tracking-tight">HỆ THỐNG QUẢN LÍ HỌC SINH</h1>
+          <p class="text-vovinam-gold font-semibold text-sm mt-1 tracking-wide uppercase">Vovinam - Việt Võ Đạo</p>
+        </div>
+      </div>
 
-    const STORAGE_KEYS = {
-      STUDENTS: 'vvn_students_v1',
-      ATTENDANCE: 'vvn_attendance_v1',
-      TUITION: 'vvn_tuition_v1',
-      CONFIG: 'vvn_config_v1',
-      SESSION: 'vvn_session_v1'
-    };
+      <div class="p-6">
+        <div class="grid grid-cols-2 bg-slate-100 p-1 rounded-xl mb-6">
+          <button type="button" id="tabLoginAdmin" onclick="switchLoginTab('admin')"
+            class="py-2.5 text-sm font-semibold rounded-lg transition-all bg-vovinam-primary text-white shadow-sm flex items-center justify-center gap-2">
+            <i data-lucide="shield-check" class="w-4 h-4"></i> Admin
+          </button>
+          <button type="button" id="tabLoginGmail" onclick="switchLoginTab('gmail')"
+            class="py-2.5 text-sm font-semibold rounded-lg transition-all text-slate-600 hover:text-vovinam-primary flex items-center justify-center gap-2">
+            <i data-lucide="mail" class="w-4 h-4"></i> Gmail Cấp Quyền
+          </button>
+        </div>
 
-    const INITIAL_CONFIG = {
-      clubName: 'Hệ Thống Quản Lí Học Sinh Vovinam',
-      logoUrl: '',
-      zaloGroupLink: 'https://zalo.me/',
-      allowedEmails: ['hlv.phu@gmail.com', 'trogiang.vovinam@gmail.com'],
-      adminEmail: 'admin@vovinam.vn',
-      adminPassword: 'admin123'
-    };
+        <form id="loginForm" onsubmit="handleLogin(event)" class="space-y-4">
+          <div>
+            <label id="loginUserLabel" class="block text-sm font-semibold text-slate-700 mb-1.5">Tài khoản Admin</label>
+            <div class="relative">
+              <i data-lucide="user" class="w-5 h-5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+              <input id="loginUsername" type="text" required placeholder="Nhập tài khoản..."
+                class="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 focus:border-vovinam-primary focus:ring-2 focus:ring-vovinam-primary/20 outline-none text-sm transition" />
+            </div>
+          </div>
 
-    const INITIAL_STUDENTS = [
-      {
-        id: 'VVN001',
-        fullName: 'Nguyễn Văn Phú',
-        dob: '2010-05-12',
-        cccd: '074210001234',
-        address: '12 Đường D1, TP. Dĩ An, Bình Dương',
-        parentPhone: '0901234567',
-        personalPhone: '0987654321',
-        unit: 'Võ đường Trung tâm',
-        belt: 'Lam đai nhị cấp',
-        discount: 0,
-        status: 'active' // active | dropped
-      },
-      {
-        id: 'VVN002',
-        fullName: 'Trần Ngọc Bảo Trâm',
-        dob: '2012-08-22',
-        cccd: '074212005678',
-        address: '45 Nguyễn An Ninh, TP. Dĩ An, Bình Dương',
-        parentPhone: '0912345678',
-        personalPhone: '',
-        unit: 'CLB Vovinam Nhà Thiếu Nhi',
-        belt: 'Lam đai nhất cấp',
-        discount: 100000,
-        status: 'active'
-      },
-      {
-        id: 'VVN003',
-        fullName: 'Lê Hoàng Minh Quân',
-        dob: '2008-11-03',
-        cccd: '074208009999',
-        address: '78 Lý Thường Kiệt, TP. Dĩ An, Bình Dương',
-        parentPhone: '0933445566',
-        personalPhone: '0944556677',
-        unit: 'CLB Vovinam Dĩ An',
-        belt: 'Hoàng đai',
-        discount: 300000,
-        status: 'active'
-      }
-    ];
+          <div>
+            <label class="block text-sm font-semibold text-slate-700 mb-1.5">Mật khẩu</label>
+            <div class="relative">
+              <i data-lucide="lock" class="w-5 h-5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+              <input id="loginPassword" type="password" required placeholder="Nhập mật khẩu..."
+                class="w-full pl-10 pr-10 py-3 rounded-xl border border-slate-300 focus:border-vovinam-primary focus:ring-2 focus:ring-vovinam-primary/20 outline-none text-sm transition" />
+              <button type="button" onclick="togglePasswordVisibility('loginPassword', this)"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                <i data-lucide="eye" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
 
-    // Helper: Định dạng tiền tệ VNĐ
-    const formatVND = (num) => new Intl.NumberFormat('vi-VN').format(num || 0) + ' đ';
+          <p id="loginError" class="text-red-600 text-xs font-medium hidden bg-red-50 border border-red-200 rounded-lg p-2.5"></p>
 
-    // Helper: Tạo mảng tháng hiện tại YYYY-MM
-    const getCurrentMonth = () => {
-      const d = new Date();
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    };
+          <button type="submit"
+            class="w-full bg-vovinam-primary hover:bg-vovinam-dark text-white font-bold py-3 rounded-xl shadow-lg shadow-vovinam-primary/30 transition flex items-center justify-center gap-2">
+            <i data-lucide="log-in" class="w-5 h-5 text-vovinam-gold"></i> Đăng nhập hệ thống
+          </button>
+        </form>
 
-    // Helper: Lấy số ngày trong tháng
-    const getDaysInMonth = (monthStr) => {
-      const [y, m] = monthStr.split('-').map(Number);
-      return new Date(y, m, 0).getDate();
-    };
+        <p class="mt-4 text-center text-[11px] font-semibold text-slate-500">
+          Bản quyền thuộc về Thạc sĩ Lâm Thành Nhân. Hotline: <span class="text-vovinam-primary font-bold">0833344775</span>
+        </p>
+      </div>
+    </div>
+  </div>
 
-    // Biểu tượng Logo Vovinam mặc định (SVG)
-    const DefaultLogo = ({ className = "w-12 h-12" }) => (
-      <svg viewBox="0 0 100 100" className={className} fill="none" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="50" cy="50" r="46" fill="#003B73" stroke="#FACC15" strokeWidth="5" />
-        <path d="M50 18 L78 68 L22 68 Z" fill="#FACC15" opacity="0.18" />
-        <path d="M50 22 C35 35, 35 65, 50 78 C65 65, 65 35, 50 22 Z" fill="#FACC15" />
-        <circle cx="50" cy="50" r="10" fill="#002855" />
-        <text x="50" y="90" textAnchor="middle" fill="#FACC15" fontSize="11" fontWeight="bold" letterSpacing="1">VOVINAM</text>
-      </svg>
-    );
+  <!-- ======================== MÀN HÌNH KHÓA TRANG WEB (CHỈ HIỆN VỚI GMAIL) ======================== -->
+  <div id="lockedScreen" class="hidden min-h-screen flex items-center justify-center bg-gradient-to-br from-vovinam-dark via-slate-900 to-vovinam-dark p-4 text-white">
+    <div class="max-w-md w-full bg-white/10 backdrop-blur-md border border-vovinam-gold/40 rounded-3xl p-8 text-center shadow-2xl space-y-5">
+      <div class="w-20 h-20 rounded-full bg-vovinam-gold/20 border-2 border-vovinam-gold mx-auto flex items-center justify-center">
+        <i data-lucide="lock" class="w-10 h-10 text-vovinam-gold"></i>
+      </div>
+      <div>
+        <h2 class="text-2xl font-extrabold text-white">Trang Web đang bị khóa</h2>
+        <p class="text-sm text-slate-300 mt-2">
+          Hệ thống hiện đang tạm khóa bởi Quản trị viên (Admin). Vui lòng quay lại sau khi trang web được mở lại.
+        </p>
+      </div>
+      <div class="pt-4 border-t border-white/15">
+        <p class="text-xs font-semibold text-vovinam-gold">
+          Bản quyền thuộc về Thạc sĩ Lâm Thành Nhân.<br />Hotline: 0833344775
+        </p>
+      </div>
+      <button onclick="handleLogout()"
+        class="w-full py-2.5 rounded-xl bg-vovinam-gold hover:bg-vovinam-goldHover text-vovinam-dark font-bold text-sm transition flex items-center justify-center gap-2">
+        <i data-lucide="log-out" class="w-4 h-4"></i> Đăng xuất
+      </button>
+    </div>
+  </div>
 
-    // --- ỨNG DỤNG CHÍNH ---
-    function App() {
-      // State dữ liệu
-      const [config, setConfig] = useState(() => {
-        const saved = localStorage.getItem(STORAGE_KEYS.CONFIG);
-        return saved ? JSON.parse(saved) : INITIAL_CONFIG;
-      });
-      const [students, setStudents] = useState(() => {
-        const saved = localStorage.getItem(STORAGE_KEYS.STUDENTS);
-        return saved ? JSON.parse(saved) : INITIAL_STUDENTS;
-      });
-      const [attendance, setAttendance] = useState(() => {
-        const saved = localStorage.getItem(STORAGE_KEYS.ATTENDANCE);
-        return saved ? JSON.parse(saved) : {};
-      });
-      const [tuition, setTuition] = useState(() => {
-        const saved = localStorage.getItem(STORAGE_KEYS.TUITION);
-        return saved ? JSON.parse(saved) : {};
-      });
-      const [session, setSession] = useState(() => {
-        const saved = localStorage.getItem(STORAGE_KEYS.SESSION);
-        return saved ? JSON.parse(saved) : null;
-      });
+  <!-- ======================== ỨNG DỤNG CHÍNH ======================== -->
+  <div id="mainApp" class="hidden flex-1 flex flex-col min-h-screen">
+    <!-- Top Header -->
+    <header class="bg-vovinam-dark text-white sticky top-0 z-40 shadow-md border-b-2 border-vovinam-gold">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="flex items-center justify-between h-16">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-full bg-white p-0.5 shrink-0 flex items-center justify-center overflow-hidden border border-vovinam-gold">
+              <img id="headerLogoImg" src="" alt="Logo" class="w-full h-full object-cover rounded-full hidden" />
+              <div id="headerLogoFallback" class="w-full h-full bg-vovinam-primary rounded-full flex items-center justify-center text-vovinam-gold font-extrabold text-sm">VVN</div>
+            </div>
+            <div class="truncate">
+              <h1 class="text-sm sm:text-base font-extrabold leading-tight truncate">VOVINAM - VIỆT VÕ ĐẠO</h1>
+              <p class="text-[11px] text-vovinam-gold font-medium truncate">Hệ Thống Quản Lí Học Sinh</p>
+            </div>
+          </div>
 
-      // State giao diện
-      const [activeTab, setActiveTab] = useState('students'); // students | attendance | tuition | settings
-      const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth());
-      const [searchTerm, setSearchTerm] = useState('');
-      const [filterBelt, setFilterBelt] = useState('ALL');
-      const [filterUnit, setFilterUnit] = useState('ALL');
+          <div class="flex items-center gap-2 sm:gap-3">
+            <button id="headerLockBtn" onclick="toggleSiteLock()" title="Khóa / Mở khóa trang Web"
+              class="hidden px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border">
+              <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+              <span id="headerLockText">Đang mở</span>
+            </button>
+            <div class="hidden md:flex flex-col items-end mr-1">
+              <span id="currentUserName" class="text-xs font-bold text-white">admin</span>
+              <span id="currentUserRoleBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-vovinam-gold text-vovinam-dark font-bold">Quản trị viên</span>
+            </div>
+            <button onclick="openChangePasswordModal()" title="Đổi mật khẩu"
+              class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition flex items-center gap-1.5 text-xs font-medium">
+              <i data-lucide="key-round" class="w-4 h-4 text-vovinam-gold"></i>
+              <span class="hidden sm:inline">Đổi MK</span>
+            </button>
+            <button onclick="handleLogout()" title="Đăng xuất"
+              class="p-2 rounded-xl bg-red-600/90 hover:bg-red-700 text-white transition flex items-center gap-1.5 text-xs font-medium">
+              <i data-lucide="log-out" class="w-4 h-4"></i>
+              <span class="hidden sm:inline">Thoát</span>
+            </button>
+          </div>
+        </div>
+      </div>
 
-      // State Modal
-      const [showStudentModal, setShowStudentModal] = useState(false);
-      const [editingStudent, setEditingStudent] = useState(null);
-      const [receiptStudent, setReceiptStudent] = useState(null);
+      <!-- Navigation Tabs -->
+      <div class="bg-vovinam-primary border-t border-white/10">
+        <div class="max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 flex overflow-x-auto">
+          <button id="navTabStudents" onclick="switchMainTab('students')" data-tab="students"
+            class="nav-tab-btn px-4 py-3 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 border-vovinam-gold text-vovinam-gold flex items-center gap-2 transition">
+            <i data-lucide="users" class="w-4 h-4"></i> Học sinh
+          </button>
+          <button id="navTabAttendance" onclick="switchMainTab('attendance')" data-tab="attendance"
+            class="nav-tab-btn px-4 py-3 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 border-transparent text-slate-200 hover:text-white flex items-center gap-2 transition">
+            <i data-lucide="calendar-check-2" class="w-4 h-4"></i> Điểm danh tháng
+          </button>
+          <button id="navTabTuition" onclick="switchMainTab('tuition')" data-tab="tuition"
+            class="nav-tab-btn px-4 py-3 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 border-transparent text-slate-200 hover:text-white flex items-center gap-2 transition">
+            <i data-lucide="wallet" class="w-4 h-4"></i> Học phí & Phiếu thu
+          </button>
+          <button id="navTabAdminSettings" onclick="switchMainTab('settings')" data-tab="settings"
+            class="nav-tab-btn px-4 py-3 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 border-transparent text-slate-200 hover:text-white flex items-center gap-2 transition">
+            <i data-lucide="settings" class="w-4 h-4"></i> Cấu hình (Admin)
+          </button>
+        </div>
+      </div>
+    </header>
 
-      // State Form đăng nhập
-      const [loginMode, setLoginMode] = useState('admin'); // admin | gmail
-      const [loginEmail, setLoginEmail] = useState('');
-      const [loginPass, setLoginPass] = useState('');
-      const [loginError, setLoginError] = useState('');
+    <!-- Main Container -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
 
-      // State thêm email cấp quyền (Admin)
-      const [newAllowedEmail, setNewAllowedEmail] = useState('');
+      <!-- ==================== TAB 1: HỌC SINH ==================== -->
+      <section id="tab-students" class="space-y-5">
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex items-center gap-3">
+            <div class="w-11 h-11 rounded-xl bg-blue-50 text-vovinam-primary flex items-center justify-center shrink-0">
+              <i data-lucide="users" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <p class="text-xs text-slate-500 font-medium">Tổng môn sinh</p>
+              <p id="statTotalStudents" class="text-xl font-extrabold text-vovinam-dark">0</p>
+            </div>
+          </div>
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex items-center gap-3">
+            <div class="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <i data-lucide="user-check" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <p class="text-xs text-slate-500 font-medium">Đang học</p>
+              <p id="statActiveStudents" class="text-xl font-extrabold text-emerald-600">0</p>
+            </div>
+          </div>
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex items-center gap-3">
+            <div class="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+              <i data-lucide="user-x" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <p class="text-xs text-slate-500 font-medium">Nghỉ học</p>
+              <p id="statInactiveStudents" class="text-xl font-extrabold text-rose-600">0</p>
+            </div>
+          </div>
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex items-center gap-3">
+            <div class="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+              <i data-lucide="heart-handshake" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <p class="text-xs text-slate-500 font-medium">Có miễn giảm</p>
+              <p id="statDiscountStudents" class="text-xl font-extrabold text-amber-600">0</p>
+            </div>
+          </div>
+        </div>
 
-      // Lưu tự động vào LocalStorage
-      useEffect(() => localStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(config)), [config]);
-      useEffect(() => localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(students)), [students]);
-      useEffect(() => localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(attendance)), [attendance]);
-      useEffect(() => localStorage.setItem(STORAGE_KEYS.TUITION, JSON.stringify(tuition)), [tuition]);
-      useEffect(() => {
-        if (session) localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(session));
-        else localStorage.removeItem(STORAGE_KEYS.SESSION);
-      }, [session]);
+        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-4">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <h2 class="text-lg font-extrabold text-vovinam-dark flex items-center gap-2">
+              <i data-lucide="clipboard-list" class="w-5 h-5 text-vovinam-primary"></i>
+              Danh sách tổng hợp môn sinh
+            </h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="openStudentModal()"
+                class="px-3.5 py-2 rounded-xl bg-vovinam-primary hover:bg-vovinam-dark text-white text-xs sm:text-sm font-semibold shadow-sm flex items-center gap-1.5 transition">
+                <i data-lucide="user-plus" class="w-4 h-4 text-vovinam-gold"></i> Thêm học sinh
+              </button>
+              <button onclick="downloadStudentTemplate()"
+                class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
+                <i data-lucide="file-down" class="w-4 h-4"></i> File mẫu
+              </button>
+              <label class="px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs sm:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition">
+                <i data-lucide="upload" class="w-4 h-4"></i> Nhập Excel/CSV
+                <input type="file" accept=".xlsx,.xls,.csv" onchange="handleImportExcel(event)" class="hidden" />
+              </label>
+              <button onclick="exportStudentsToExcel()"
+                class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Xuất Excel
+              </button>
+            </div>
+          </div>
 
-      const isAdmin = session?.role === 'admin';
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+              <input id="searchStudentInput" oninput="renderStudentsTable()" type="text" placeholder="Tìm tên, SĐT, CCCD..."
+                class="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary focus:ring-2 focus:ring-vovinam-primary/20 outline-none" />
+            </div>
+            <select id="filterBelt" onchange="renderStudentsTable()"
+              class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:border-vovinam-primary outline-none">
+              <option value="">Tất cả cấp đai</option>
+            </select>
+            <select id="filterUnit" onchange="renderStudentsTable()"
+              class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:border-vovinam-primary outline-none">
+              <option value="">Tất cả CLB / Đơn vị</option>
+            </select>
+            <select id="filterStatus" onchange="renderStudentsTable()"
+              class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:border-vovinam-primary outline-none">
+              <option value="">Tất cả trạng thái</option>
+              <option value="Đang học">Đang học</option>
+              <option value="Nghỉ học">Nghỉ học</option>
+            </select>
+          </div>
+        </div>
 
-      // --- TÍNH TOÁN TỶ LỆ VẮNG MẶT THEO THÁNG ---
-      // Cấu trúc attendance: { [month]: { [studentId]: { [day]: 'P' | 'A' } } } (P: Có mặt, A: Vắng)
-      const getStudentMonthStats = (studentId, month) => {
-        const record = attendance[month]?.[studentId] || {};
-        const vals = Object.values(record);
-        const totalMarked = vals.length;
-        const absentCount = vals.filter(v => v === 'A').length;
-        const presentCount = vals.filter(v => v === 'P').length;
-        const absentRate = totalMarked > 0 ? Math.round((absentCount / totalMarked) * 100) : 0;
-        const isAutoDropped = totalMarked > 0 && absentRate >= 80;
-        return { totalMarked, absentCount, presentCount, absentRate, isAutoDropped };
-      };
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left border-collapse">
+              <thead class="bg-vovinam-dark text-white text-xs uppercase tracking-wider">
+                <tr>
+                  <th class="px-4 py-3.5 text-center w-12">STT</th>
+                  <th class="px-4 py-3.5">Họ và tên / Ngày sinh</th>
+                  <th class="px-4 py-3.5">CCCD & Liên hệ</th>
+                  <th class="px-4 py-3.5">CLB / Cấp đai</th>
+                  <th class="px-4 py-3.5 text-right">Miễn giảm</th>
+                  <th class="px-4 py-3.5 text-center">Trạng thái</th>
+                  <th class="px-4 py-3.5 text-center w-32">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="studentsTableBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
 
-      // Kiểm tra trạng thái nghỉ học (do thủ công hoặc vắng >= 80%)
-      const isStudentDropped = (student, month = selectedMonth) => {
-        if (student.status === 'dropped') return true;
-        const stats = getStudentMonthStats(student.id, month);
-        return stats.isAutoDropped;
-      };
+      <!-- ==================== TAB 2: ĐIỂM DANH THÁNG ==================== -->
+      <section id="tab-attendance" class="hidden space-y-5">
+        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-4">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-lg font-extrabold text-vovinam-dark flex items-center gap-2">
+                <i data-lucide="calendar-check-2" class="w-5 h-5 text-vovinam-primary"></i>
+                Bảng điểm danh theo tháng & CLB
+              </h2>
+              <p class="text-xs text-slate-500 mt-0.5">
+                Chạm ô ngày để đổi:
+                <span class="font-bold text-emerald-600">P</span> (Có mặt) →
+                <span class="font-bold text-rose-600">V</span> (Vắng) →
+                <span class="font-bold text-amber-600">T</span> (Trễ) → Trống.
+                Vắng <strong>≥ 80%</strong> tự động báo <strong>Nghỉ học</strong>.
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="markAllVisiblePresent()"
+                class="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
+                <i data-lucide="check-check" class="w-4 h-4"></i> Chấm tất cả P
+              </button>
+              <button onclick="exportAttendanceToExcel()"
+                class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Xuất Excel
+              </button>
+            </div>
+          </div>
 
-      // Danh sách đơn vị duy nhất
-      const allUnits = useMemo(() => {
-        const set = new Set(DEFAULT_UNITS);
-        students.forEach(s => s.unit && set.add(s.unit));
-        return Array.from(set);
-      }, [students]);
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1">Chọn Câu lạc bộ (CLB)</label>
+              <select id="attendanceClubSelect" onchange="onAttendanceClubChange()"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-vovinam-dark bg-white focus:border-vovinam-primary outline-none"></select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1">Tháng / Năm</label>
+              <input type="month" id="attendanceMonthInput" onchange="renderAttendanceTable()"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-vovinam-dark focus:border-vovinam-primary outline-none" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1">Lịch tập cố định của CLB</label>
+              <select id="attendanceScheduleSelect" onchange="onScheduleChange()"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-vovinam-primary bg-blue-50/60 focus:border-vovinam-primary outline-none">
+                <option value="all">Tất cả các ngày trong tháng</option>
+                <option value="246">Lịch 2-4-6 (Thứ 2, 4, 6)</option>
+                <option value="357">Lịch 3-5-7 (Thứ 3, 5, 7)</option>
+                <option value="weekend">Cuối tuần (Thứ 7, CN)</option>
+              </select>
+            </div>
+          </div>
+        </div>
 
-      // Lọc danh sách học sinh
-      const filteredStudents = useMemo(() => {
-        return students.filter(s => {
-          const matchSearch =
-            s.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            s.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (s.cccd || '').includes(searchTerm) ||
-            (s.parentPhone || '').includes(searchTerm);
-          const matchBelt = filterBelt === 'ALL' || s.belt === filterBelt;
-          const matchUnit = filterUnit === 'ALL' || s.unit === filterUnit;
-          return matchSearch && matchBelt && matchUnit;
-        });
-      }, [students, searchTerm, filterBelt, filterUnit]);
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div id="attendanceHeaderBanner" class="px-4 py-2.5 bg-blue-50 border-b border-blue-100 text-xs font-semibold text-vovinam-primary flex flex-wrap items-center justify-between gap-2"></div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs sm:text-sm text-left border-collapse">
+              <thead id="attendanceTableHead" class="bg-vovinam-dark text-white text-[11px]"></thead>
+              <tbody id="attendanceTableBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
 
-      // Tính tổng học phí đã thu trong tháng
-      const monthTuitionSummary = useMemo(() => {
-        let collected = 0;
-        let expected = 0;
-        let droppedCount = 0;
-        let paidCount = 0;
+      <!-- ==================== TAB 3: HỌC PHÍ & PHIẾU THU ==================== -->
+      <section id="tab-tuition" class="hidden space-y-5">
+        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-lg font-extrabold text-vovinam-dark flex items-center gap-2">
+              <i data-lucide="wallet" class="w-5 h-5 text-vovinam-primary"></i>
+              Bảng thu học phí theo tháng
+            </h2>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Học phí mặc định: <strong class="text-vovinam-primary">300.000 VNĐ/tháng</strong>.
+              Học sinh <strong>Nghỉ học</strong> hoặc <strong>vắng ≥ 80%</strong> tự động miễn thu.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="month" id="tuitionMonthInput" onchange="renderTuitionTable()"
+              class="px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-vovinam-dark focus:border-vovinam-primary outline-none" />
+            <button onclick="notifyZaloGroup()"
+              class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-sm flex items-center gap-1.5 transition">
+              <i data-lucide="message-circle" class="w-4 h-4"></i> Liên kết nhóm Zalo
+            </button>
+            <button onclick="exportTuitionToExcel()"
+              class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-sm flex items-center gap-1.5 transition">
+              <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Xuất Excel
+            </button>
+          </div>
+        </div>
 
-        students.forEach(s => {
-          const dropped = isStudentDropped(s, selectedMonth);
-          if (dropped) {
-            droppedCount++;
-            return;
-          }
-          const fee = Math.max(0, BASE_TUITION - (Number(s.discount) || 0));
-          expected += fee;
-          const isPaid = tuition[selectedMonth]?.[s.id]?.paid;
-          if (isPaid) {
-            collected += fee;
-            paidCount++;
-          }
-        });
-        return { collected, expected, droppedCount, paidCount };
-      }, [students, attendance, tuition, selectedMonth]);
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="bg-gradient-to-br from-emerald-600 to-emerald-700 text-white rounded-2xl p-5 shadow-md">
+            <div class="flex items-center justify-between">
+              <p class="text-xs font-semibold uppercase tracking-wide text-emerald-100">Tổng đã thu tháng</p>
+              <i data-lucide="banknote" class="w-5 h-5 text-emerald-200"></i>
+            </div>
+            <p id="statTuitionCollected" class="text-2xl font-extrabold mt-2">0 ₫</p>
+            <p id="statTuitionPaidCount" class="text-xs text-emerald-100 mt-1">0 môn sinh đã đóng</p>
+          </div>
 
-      // --- XỬ LÝ ĐĂNG NHẬP ---
-      const handleLogin = (e) => {
-        e.preventDefault();
-        setLoginError('');
-        const emailClean = loginEmail.trim().toLowerCase();
+          <div class="bg-gradient-to-br from-rose-600 to-rose-700 text-white rounded-2xl p-5 shadow-md">
+            <div class="flex items-center justify-between">
+              <p class="text-xs font-semibold uppercase tracking-wide text-rose-100">Tổng còn thiếu</p>
+              <i data-lucide="alert-circle" class="w-5 h-5 text-rose-200"></i>
+            </div>
+            <p id="statTuitionRemaining" class="text-2xl font-extrabold mt-2">0 ₫</p>
+            <p id="statTuitionUnpaidCount" class="text-xs text-rose-100 mt-1">0 môn sinh chưa đóng</p>
+          </div>
 
-        if (loginMode === 'admin') {
-          if (emailClean === config.adminEmail.toLowerCase() && loginPass === config.adminPassword) {
-            setSession({ role: 'admin', email: emailClean, name: 'Quản trị viên (Admin)' });
-          } else {
-            setLoginError('Sai email hoặc mật khẩu Admin! (Mặc định: admin@vovinam.vn / admin123)');
-          }
-        } else {
-          const allowed = config.allowedEmails.map(em => em.toLowerCase());
-          if (allowed.includes(emailClean)) {
-            setSession({ role: 'user', email: emailClean, name: emailClean.split('@')[0] });
-          } else {
-            setLoginError('Gmail này chưa được Admin cấp quyền truy cập hệ thống!');
-          }
-        }
-      };
+          <div class="bg-gradient-to-br from-vovinam-primary to-vovinam-dark text-white rounded-2xl p-5 shadow-md border border-vovinam-gold/40">
+            <div class="flex items-center justify-between">
+              <p class="text-xs font-semibold uppercase tracking-wide text-vovinam-gold">Miễn thu (Nghỉ học)</p>
+              <i data-lucide="user-minus" class="w-5 h-5 text-vovinam-gold"></i>
+            </div>
+            <p id="statTuitionExemptCount" class="text-2xl font-extrabold mt-2">0</p>
+            <p class="text-xs text-slate-300 mt-1">Không tính nợ học phí</p>
+          </div>
+        </div>
 
-      // --- THÊM / SỬA / XÓA HỌC SINH ---
-      const handleSaveStudent = (e) => {
-        e.preventDefault();
-        const formData = new FormData(e.target);
-        const data = {
-          id: editingStudent ? editingStudent.id : `VVN${String(Date.now()).slice(-4)}`,
-          fullName: formData.get('fullName').trim(),
-          dob: formData.get('dob'),
-          cccd: formData.get('cccd').trim(),
-          address: formData.get('address').trim(),
-          parentPhone: formData.get('parentPhone').trim(),
-          personalPhone: formData.get('personalPhone').trim(),
-          unit: formData.get('unit'),
-          belt: formData.get('belt'),
-          discount: Number(formData.get('discount')) || 0,
-          status: formData.get('status') || 'active'
-        };
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left border-collapse">
+              <thead class="bg-vovinam-dark text-white text-xs uppercase tracking-wider">
+                <tr>
+                  <th class="px-4 py-3.5 text-center w-12">STT</th>
+                  <th class="px-4 py-3.5">Họ và tên / CLB</th>
+                  <th class="px-4 py-3.5 text-right">Học phí gốc</th>
+                  <th class="px-4 py-3.5 text-right">Miễn giảm (VNĐ)</th>
+                  <th class="px-4 py-3.5 text-right">Phải đóng</th>
+                  <th class="px-4 py-3.5 text-center">Tỷ lệ vắng</th>
+                  <th class="px-4 py-3.5 text-center">Trạng thái thu</th>
+                  <th class="px-4 py-3.5 text-center w-32">Phiếu thu</th>
+                </tr>
+              </thead>
+              <tbody id="tuitionTableBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
 
-        if (editingStudent) {
-          setStudents(prev => prev.map(s => s.id === editingStudent.id ? data : s));
-        } else {
-          setStudents(prev => [...prev, data]);
-        }
-        setShowStudentModal(false);
-        setEditingStudent(null);
-      };
-
-      const handleDeleteStudent = (id) => {
-        if (!isAdmin) return alert('Chỉ Admin mới có quyền xóa học sinh!');
-        if (confirm('Bạn có chắc chắn muốn xóa võ sinh này khỏi hệ thống?')) {
-          setStudents(prev => prev.filter(s => s.id !== id));
-        }
-      };
-
-      // --- ĐIỂM DANH ---
-      const toggleAttendance = (studentId, day) => {
-        setAttendance(prev => {
-          const monthObj = prev[selectedMonth] ? { ...prev[selectedMonth] } : {};
-          const stuObj = monthObj[studentId] ? { ...monthObj[studentId] } : {};
-          const current = stuObj[day];
-          if (!current) stuObj[day] = 'P'; // Có mặt
-          else if (current === 'P') stuObj[day] = 'A'; // Vắng
-          else delete stuObj[day]; // Xóa điểm danh
-          monthObj[studentId] = stuObj;
-          return { ...prev, [selectedMonth]: monthObj };
-        });
-      };
-
-      // --- THU HỌC PHÍ ---
-      const toggleTuitionPaid = (studentId) => {
-        setTuition(prev => {
-          const monthObj = prev[selectedMonth] ? { ...prev[selectedMonth] } : {};
-          const current = monthObj[studentId];
-          monthObj[studentId] = {
-            paid: !current?.paid,
-            date: !current?.paid ? new Date().toLocaleDateString('vi-VN') : null
-          };
-          return { ...prev, [selectedMonth]: monthObj };
-        });
-      };
-
-      // --- XUẤT FILE CSV (MỞ BẰNG EXCEL KHÔNG LỖI FONT TIẾNG VIỆT) ---
-      const exportToCSV = () => {
-        const headers = [
-          'Mã VS', 'Họ và Tên', 'Ngày sinh', 'CCCD', 'Địa chỉ',
-          'SĐT Phụ huynh', 'SĐT Cá nhân', 'Đơn vị', 'Cấp đai',
-          'Trạng thái tháng ' + selectedMonth,
-          'Tỷ lệ vắng (%)',
-          'Miễn giảm (VNĐ)',
-          'Học phí phải đóng (VNĐ)',
-          'Tình trạng đóng phí'
-        ];
-
-        const rows = filteredStudents.map(s => {
-          const stats = getStudentMonthStats(s.id, selectedMonth);
-          const dropped = isStudentDropped(s, selectedMonth);
-          const fee = dropped ? 0 : Math.max(0, BASE_TUITION - (Number(s.discount) || 0));
-          const isPaid = tuition[selectedMonth]?.[s.id]?.paid;
-          return [
-            s.id, s.fullName, s.dob, `'${s.cccd}`, s.address,
-            `'${s.parentPhone}`, `'${s.personalPhone}`, s.unit, s.belt,
-            dropped ? 'Nghỉ học' : 'Đang học',
-            stats.absentRate + '%',
-            s.discount,
-            fee,
-            dropped ? 'Không tính phí' : (isPaid ? 'Đã đóng' : 'Chưa đóng')
-          ].map(val => `"${String(val || '').replace(/"/g, '""')}"`).join(',');
-        });
-
-        const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `Danh_Sach_Vovinam_${selectedMonth}.csv`;
-        link.click();
-        URL.revokeObjectURL(url);
-      };
-
-      // --- UPLOAD LOGO (CHỈ ADMIN) ---
-      const handleLogoUpload = (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          setConfig(prev => ({ ...prev, logoUrl: reader.result }));
-        };
-        reader.readAsDataURL(file);
-      };
-
-      // --- TÌM CÁC THÁNG ĐANG THIẾU HỌC PHÍ CHO PHIẾU THU ---
-      const getMissingMonths = (student) => {
-        const monthsToCheck = new Set([selectedMonth, ...Object.keys(tuition), ...Object.keys(attendance)]);
-        return Array.from(monthsToCheck).sort().filter(m => {
-          if (isStudentDropped(student, m)) return false;
-          return !tuition[m]?.[student.id]?.paid;
-        });
-      };
-
-      // --- THÔNG BÁO ZALO ---
-      const sendZaloNotice = () => {
-        const text = `THÔNG BÁO THU HỌC PHÍ VOVINAM - THÁNG ${selectedMonth}\n` +
-          `Đã thu: ${monthTuitionSummary.paidCount} võ sinh (${formatVND(monthTuitionSummary.collected)})\n` +
-          `Mức phí chuẩn: ${formatVND(BASE_TUITION)}/tháng.\n` +
-          `Quý phụ huynh vui lòng kiểm tra và hoàn thành học phí sớm. Xin cảm ơn!`;
-        navigator.clipboard?.writeText(text).catch(() => {});
-        alert('Đã copy nội dung thông báo thu học phí! Đang mở nhóm Zalo...');
-        window.open(config.zaloGroupLink || 'https://zalo.me/', '_blank');
-      };
-
-      // ================= MÀN HÌNH ĐĂNG NHẬP =================
-      if (!session) {
-        return (
-          <div className="min-h-screen bg-gradient-to-br from-vovinam-dark via-vovinam-blue to-slate-900 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
-              <div className="bg-vovinam-blue text-white p-6 text-center border-b-4 border-vovinam-gold">
-                <div className="flex justify-center mb-3">
-                  {config.logoUrl ? (
-                    <img src={config.logoUrl} alt="Logo" className="w-16 h-16 rounded-full object-cover border-2 border-vovinam-gold bg-white" />
-                  ) : (
-                    <DefaultLogo className="w-16 h-16" />
-                  )}
+      <!-- ==================== TAB 4: CẤU HÌNH ADMIN ==================== -->
+      <section id="tab-settings" class="hidden space-y-6">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Cột trái: Logo, Khóa web, Zalo -->
+          <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 space-y-6">
+            <div>
+              <h3 class="text-base font-extrabold text-vovinam-dark flex items-center gap-2">
+                <i data-lucide="image" class="w-5 h-5 text-vovinam-primary"></i>
+                Thay đổi Logo trang web & Phiếu thu
+              </h3>
+              <p class="text-xs text-slate-500 mt-1">Logo mặc định và logo tải lên đều hiển thị hình tròn, lưu trong LocalStorage.</p>
+              <div class="mt-4 flex flex-col sm:flex-row items-center gap-4">
+                <div class="w-24 h-24 rounded-full bg-slate-100 border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden shrink-0">
+                  <img id="settingsLogoPreview" src="" alt="Logo Preview" class="w-full h-full object-cover rounded-full hidden" />
+                  <span id="settingsLogoFallback" class="text-slate-400 text-xs font-bold">Mặc định</span>
                 </div>
-                <h1 className="text-xl font-bold text-vovinam-gold tracking-wide uppercase">
-                  {config.clubName}
-                </h1>
-                <p className="text-blue-200 text-sm mt-1">Đăng nhập để tiếp tục</p>
-              </div>
-
-              <div className="p-6">
-                <div className="grid grid-cols-2 gap-2 mb-5 bg-slate-100 p-1 rounded-xl">
-                  <button
-                    onClick={() => { setLoginMode('admin'); setLoginError(''); }}
-                    className={`py-2 rounded-lg text-sm font-semibold transition ${loginMode === 'admin' ? 'bg-vovinam-blue text-white shadow' : 'text-slate-600 hover:bg-slate-200'}`}
-                  >
-                    1. Admin
-                  </button>
-                  <button
-                    onClick={() => { setLoginMode('gmail'); setLoginError(''); }}
-                    className={`py-2 rounded-lg text-sm font-semibold transition ${loginMode === 'gmail' ? 'bg-vovinam-blue text-white shadow' : 'text-slate-600 hover:bg-slate-200'}`}
-                  >
-                    2. Gmail cấp quyền
-                  </button>
-                </div>
-
-                {loginError && (
-                  <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg">
-                    {loginError}
-                  </div>
-                )}
-
-                <form onSubmit={handleLogin} className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">
-                      {loginMode === 'admin' ? 'Email Admin' : 'Địa chỉ Gmail được cấp quyền'}
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={loginEmail}
-                      onChange={e => setLoginEmail(e.target.value)}
-                      placeholder={loginMode === 'admin' ? 'admin@vovinam.vn' : 'hlv.phu@gmail.com'}
-                      className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-vovinam-blue"
-                    />
-                  </div>
-
-                  {loginMode === 'admin' && (
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">Mật khẩu</label>
-                      <input
-                        type="password"
-                        required
-                        value={loginPass}
-                        onChange={e => setLoginPass(e.target.value)}
-                        placeholder="••••••••"
-                        className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-vovinam-blue"
-                      />
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    className="w-full bg-vovinam-blue hover:bg-vovinam-dark text-vovinam-gold font-bold py-2.5 rounded-lg shadow transition"
-                  >
-                    Đăng nhập hệ thống
-                  </button>
-                </form>
-
-                <div className="mt-5 pt-4 border-t border-slate-100 text-xs text-slate-500 space-y-1">
-                  <p>• Demo Admin: <span className="font-mono font-semibold text-slate-700">admin@vovinam.vn</span> / <span className="font-mono font-semibold text-slate-700">admin123</span></p>
-                  <p>• Demo Gmail cấp quyền: <span className="font-mono font-semibold text-slate-700">hlv.phu@gmail.com</span></p>
+                <div class="space-y-2 w-full">
+                  <label class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-vovinam-primary hover:bg-vovinam-dark text-white text-xs sm:text-sm font-semibold cursor-pointer transition">
+                    <i data-lucide="upload" class="w-4 h-4 text-vovinam-gold"></i> Tải lên Logo mới
+                    <input type="file" accept="image/*" onchange="handleLogoUpload(event)" class="hidden" />
+                  </label>
+                  <button onclick="resetLogo()" class="block text-xs text-rose-600 hover:underline font-medium">Xóa logo & dùng mặc định (VVN)</button>
                 </div>
               </div>
             </div>
-          </div>
-        );
-      }
 
-      // ================= GIAO DIỆN CHÍNH =================
-      const daysInMonth = getDaysInMonth(selectedMonth);
-      const dayArray = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+            <hr class="border-slate-100" />
 
-      return (
-        <div className="min-h-screen flex flex-col">
-          {/* HEADER */}
-          <header className="bg-vovinam-blue text-white shadow-md border-b-4 border-vovinam-gold no-print sticky top-0 z-30">
-            <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                {config.logoUrl ? (
-                  <img src={config.logoUrl} alt="Logo" className="w-11 h-11 rounded-full object-cover border-2 border-vovinam-gold bg-white" />
-                ) : (
-                  <DefaultLogo className="w-11 h-11" />
-                )}
-                <div>
-                  <h1 className="font-bold text-base sm:text-lg text-vovinam-gold leading-tight">
-                    {config.clubName}
-                  </h1>
-                  <p className="text-xs text-blue-200">
-                    Xin chào: <strong className="text-white">{session.name}</strong> ({isAdmin ? 'Admin' : 'Gmail cấp quyền'})
-                  </p>
-                </div>
-              </div>
+            <div>
+              <h3 class="text-base font-extrabold text-vovinam-dark flex items-center gap-2">
+                <i data-lucide="shield-alert" class="w-5 h-5 text-rose-600"></i>
+                Khóa / Mở khóa trang Web
+              </h3>
+              <p class="text-xs text-slate-500 mt-1">
+                Khi khóa, tất cả tài khoản Gmail cấp quyền đăng nhập sẽ thấy thông báo <strong>"Trang Web đang bị khóa"</strong> và bản quyền. Admin vẫn truy cập bình thường.
+              </p>
+              <button id="settingsLockBtn" onclick="toggleSiteLock()"
+                class="mt-3 w-full py-2.5 rounded-xl font-bold text-sm transition flex items-center justify-center gap-2 border">
+                <i data-lucide="lock" class="w-4 h-4"></i>
+                <span id="settingsLockText">Khóa trang Web</span>
+              </button>
+            </div>
 
-              <div className="flex items-center gap-2">
-                <input
-                  type="month"
-                  value={selectedMonth}
-                  onChange={e => setSelectedMonth(e.target.value)}
-                  className="bg-vovinam-dark text-white text-sm px-2.5 py-1.5 rounded-lg border border-blue-400 focus:outline-none focus:border-vovinam-gold"
-                />
-                <button
-                  onClick={() => setSession(null)}
-                  className="bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg transition"
-                >
-                  Đăng xuất
+            <hr class="border-slate-100" />
+
+            <div>
+              <h3 class="text-base font-extrabold text-vovinam-dark flex items-center gap-2">
+                <i data-lucide="message-circle" class="w-5 h-5 text-blue-600"></i>
+                Cấu hình liên kết nhóm Zalo thông báo học phí
+              </h3>
+              <div class="mt-3 flex gap-2">
+                <input id="zaloLinkInput" type="url" placeholder="https://zalo.me/g/..."
+                  class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+                <button onclick="saveZaloLink()"
+                  class="px-4 py-2.5 rounded-xl bg-vovinam-primary hover:bg-vovinam-dark text-white text-sm font-semibold transition shrink-0">
+                  Lưu link
                 </button>
               </div>
             </div>
+          </div>
 
-            {/* NAVIGATION TABS */}
-            <nav className="bg-vovinam-dark">
-              <div className="max-w-7xl mx-auto px-4 flex overflow-x-auto gap-1">
-                {[
-                  { id: 'students', label: 'Danh sách tổng' },
-                  { id: 'attendance', label: 'Điểm danh tháng' },
-                  { id: 'tuition', label: 'Thu học phí' },
-                  ...(isAdmin ? [{ id: 'settings', label: 'Cài đặt (Admin)' }] : [])
-                ].map(tab => (
-                  <button
-                    key={tab.id}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`px-4 py-2.5 text-sm font-semibold whitespace-nowrap border-b-2 transition ${
-                      activeTab === tab.id
-                        ? 'border-vovinam-gold text-vovinam-gold bg-vovinam-blue/50'
-                        : 'border-transparent text-blue-200 hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+          <!-- Cột phải: Quản lý nhiều tài khoản Admin & Gmail phân quyền -->
+          <div class="space-y-6">
+            <!-- Quản lý tài khoản Admin -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 space-y-4">
+              <div>
+                <h3 class="text-base font-extrabold text-vovinam-dark flex items-center gap-2">
+                  <i data-lucide="shield-check" class="w-5 h-5 text-vovinam-primary"></i>
+                  Quản lý tài khoản Admin
+                </h3>
+                <p class="text-xs text-slate-500 mt-1">Thêm mới, chỉnh sửa tên hiển thị/mật khẩu hoặc xóa tài khoản Admin phụ.</p>
               </div>
-            </nav>
-          </header>
 
-          {/* MAIN CONTENT */}
-          <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-5 no-print">
-            {/* THANH THỐNG KÊ NHANH */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
-              <div className="bg-white p-3.5 rounded-xl shadow-sm border-l-4 border-vovinam-blue">
-                <p className="text-xs text-slate-500 font-medium">Tổng võ sinh</p>
-                <p className="text-2xl font-bold text-vovinam-blue">{students.length}</p>
-              </div>
-              <div className="bg-white p-3.5 rounded-xl shadow-sm border-l-4 border-red-500">
-                <p className="text-xs text-slate-500 font-medium">Nghỉ học (vắng ≥80%)</p>
-                <p className="text-2xl font-bold text-red-600">{monthTuitionSummary.droppedCount}</p>
-              </div>
-              <div className="bg-white p-3.5 rounded-xl shadow-sm border-l-4 border-emerald-500">
-                <p className="text-xs text-slate-500 font-medium">Đã thu tháng {selectedMonth}</p>
-                <p className="text-xl font-bold text-emerald-600">{formatVND(monthTuitionSummary.collected)}</p>
-              </div>
-              <div className="bg-white p-3.5 rounded-xl shadow-sm border-l-4 border-vovinam-goldDark">
-                <p className="text-xs text-slate-500 font-medium">Cần thu (trừ nghỉ học)</p>
-                <p className="text-xl font-bold text-amber-600">{formatVND(monthTuitionSummary.expected)}</p>
+              <form onsubmit="addAdminAccount(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input id="newAdminUserInput" type="text" required placeholder="Tên đăng nhập..."
+                  class="px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+                <input id="newAdminNameInput" type="text" required placeholder="Tên hiển thị..."
+                  class="px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+                <input id="newAdminPassInput" type="text" required placeholder="Mật khẩu..."
+                  class="px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+                <button type="submit"
+                  class="sm:col-span-3 py-2 rounded-xl bg-vovinam-primary hover:bg-vovinam-dark text-white font-bold text-sm transition flex items-center justify-center gap-1.5">
+                  <i data-lucide="user-plus" class="w-4 h-4 text-vovinam-gold"></i> Thêm tài khoản Admin
+                </button>
+              </form>
+
+              <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                <table class="w-full text-sm text-left">
+                  <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                    <tr>
+                      <th class="px-3 py-2.5">Tài khoản</th>
+                      <th class="px-3 py-2.5">Tên hiển thị / MK</th>
+                      <th class="px-3 py-2.5 text-center w-24">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody id="adminAccountsTableBody" class="divide-y divide-slate-100"></tbody>
+                </table>
               </div>
             </div>
 
-            {/* THANH TÌM KIẾM & BỘ LỌC (CHO 3 TAB CHÍNH) */}
-            {activeTab !== 'settings' && (
-              <div className="bg-white p-3.5 rounded-xl shadow-sm mb-4 flex flex-wrap gap-3 items-center justify-between">
-                <div className="flex flex-wrap gap-2 flex-1 min-w-[240px]">
-                  <input
-                    type="text"
-                    placeholder="Tìm tên, mã VS, CCCD, SĐT..."
-                    value={searchTerm}
-                    onChange={e => setSearchTerm(e.target.value)}
-                    className="flex-1 min-w-[180px] px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-vovinam-blue"
-                  />
-                  <select
-                    value={filterBelt}
-                    onChange={e => setFilterBelt(e.target.value)}
-                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                  >
-                    <option value="ALL">Tất cả cấp đai</option>
-                    {BELT_LEVELS.map(b => <option key={b} value={b}>{b}</option>)}
-                  </select>
-                  <select
-                    value={filterUnit}
-                    onChange={e => setFilterUnit(e.target.value)}
-                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                  >
-                    <option value="ALL">Tất cả đơn vị</option>
-                    {allUnits.map(u => <option key={u} value={u}>{u}</option>)}
-                  </select>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={exportToCSV}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold px-3.5 py-2 rounded-lg transition"
-                  >
-                    Xuất Excel/CSV
-                  </button>
-                  {activeTab === 'students' && (
-                    <button
-                      onClick={() => { setEditingStudent(null); setShowStudentModal(true); }}
-                      className="bg-vovinam-blue hover:bg-vovinam-dark text-vovinam-gold text-sm font-semibold px-3.5 py-2 rounded-lg transition"
-                    >
-                      + Thêm võ sinh
-                    </button>
-                  )}
-                  {activeTab === 'tuition' && (
-                    <button
-                      onClick={sendZaloNotice}
-                      className="bg-sky-500 hover:bg-sky-600 text-white text-sm font-semibold px-3.5 py-2 rounded-lg transition"
-                    >
-                      Thông báo Zalo
-                    </button>
-                  )}
-                </div>
+            <!-- Danh sách Gmail & Phân quyền -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 space-y-4">
+              <div>
+                <h3 class="text-base font-extrabold text-vovinam-dark flex items-center gap-2">
+                  <i data-lucide="mail-check" class="w-5 h-5 text-vovinam-primary"></i>
+                  Danh sách Gmail & Phân quyền
+                </h3>
+                <p class="text-xs text-slate-500 mt-1">Mặc định Gmail chỉ xem được <strong>Điểm danh tháng</strong>. Tích chọn để cấp thêm quyền.</p>
               </div>
-            )}
 
-            {/* TAB 1: DANH SÁCH TỔNG HỢP HỌC SINH */}
-            {activeTab === 'students' && (
-              <div className="bg-white rounded-xl shadow-sm overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
-                    <thead className="bg-vovinam-blue text-white uppercase text-xs">
-                      <tr>
-                        <th className="px-3 py-3">Mã / Họ tên</th>
-                        <th className="px-3 py-3">Ngày sinh / CCCD</th>
-                        <th className="px-3 py-3">Liên hệ</th>
-                        <th className="px-3 py-3">Đơn vị / Cấp đai</th>
-                        <th className="px-3 py-3 text-center">Báo cáo nghỉ học</th>
-                        <th className="px-3 py-3 text-center">Thao tác</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {filteredStudents.map(s => {
-                        const stats = getStudentMonthStats(s.id, selectedMonth);
-                        const dropped = isStudentDropped(s, selectedMonth);
-                        return (
-                          <tr key={s.id} className="hover:bg-slate-50">
-                            <td className="px-3 py-3">
-                              <div className="font-bold text-vovinam-dark">{s.fullName}</div>
-                              <div className="text-xs text-slate-500">{s.id}</div>
-                            </td>
-                            <td className="px-3 py-3">
-                              <div>{s.dob || '-'}</div>
-                              <div className="text-xs text-slate-500">CCCD: {s.cccd || '-'}</div>
-                            </td>
-                            <td className="px-3 py-3">
-                              <div className="text-xs">PH: <span className="font-medium">{s.parentPhone || '-'}</span></div>
-                              <div className="text-xs text-slate-500">CN: {s.personalPhone || '-'}</div>
-                              <div className="text-xs text-slate-400 truncate max-w-[180px]" title={s.address}>{s.address}</div>
-                            </td>
-                            <td className="px-3 py-3">
-                              <span className="inline-block px-2 py-0.5 text-xs font-semibold rounded bg-blue-100 text-vovinam-blue mb-1">
-                                {s.belt}
-                              </span>
-                              <div className="text-xs text-slate-600">{s.unit}</div>
-                            </td>
-                            <td className="px-3 py-3 text-center">
-                              {dropped ? (
-                                <span className="inline-block px-2.5 py-1 text-xs font-bold rounded-full bg-red-100 text-red-700">
-                                  Nghỉ học {stats.isAutoDropped ? `(Vắng ${stats.absentRate}%)` : '(Thủ công)'}
-                                </span>
-                              ) : (
-                                <span className="inline-block px-2.5 py-1 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-700">
-                                  Đang học {stats.totalMarked > 0 ? `(Vắng ${stats.absentRate}%)` : ''}
-                                </span>
-                              )}
-                            </td>
-                            <td className="px-3 py-3 text-center whitespace-nowrap">
-                              <button
-                                onClick={() => { setEditingStudent(s); setShowStudentModal(true); }}
-                                className="text-blue-600 hover:underline text-xs font-semibold mr-2"
-                              >
-                                Sửa
-                              </button>
-                              {isAdmin && (
-                                <button
-                                  onClick={() => handleDeleteStudent(s.id)}
-                                  className="text-red-600 hover:underline text-xs font-semibold"
-                                >
-                                  Xóa
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                      {filteredStudents.length === 0 && (
-                        <tr><td colSpan="6" className="text-center py-8 text-slate-500">Không tìm thấy võ sinh nào phù hợp.</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
+              <form onsubmit="addGmailUser(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input id="newGmailInput" type="email" required placeholder="vd: hlv2@gmail.com"
+                  class="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+                <input id="newGmailPassInput" type="text" required placeholder="Mật khẩu..."
+                  class="px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+                <button type="submit"
+                  class="sm:col-span-3 py-2 rounded-xl bg-vovinam-gold hover:bg-vovinam-goldHover text-vovinam-dark font-bold text-sm transition flex items-center justify-center gap-1.5">
+                  <i data-lucide="plus" class="w-4 h-4"></i> Thêm Gmail cấp quyền
+                </button>
+              </form>
 
-            {/* TAB 2: ĐIỂM DANH THEO THÁNG */}
-            {activeTab === 'attendance' && (
-              <div className="bg-white rounded-xl shadow-sm overflow-hidden">
-                <div className="p-3 bg-blue-50 border-b border-blue-100 text-xs text-vovinam-blue flex flex-wrap gap-4 items-center justify-between">
-                  <div>
-                    <strong>Hướng dẫn:</strong> Nhấn vào ô ngày để đổi trạng thái:
-                    <span className="ml-2 px-1.5 py-0.5 bg-emerald-500 text-white rounded font-bold">P</span> Có mặt →
-                    <span className="ml-2 px-1.5 py-0.5 bg-red-500 text-white rounded font-bold">A</span> Vắng → Trống.
-                  </div>
-                  <div className="font-semibold text-red-600">
-                    * Lưu ý: Vắng ≥ 80% số buổi sẽ tự động báo Nghỉ học và không tính học phí tháng.
-                  </div>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-center border-collapse">
-                    <thead className="bg-vovinam-blue text-white">
-                      <tr>
-                        <th className="px-3 py-2.5 text-left sticky left-0 bg-vovinam-blue z-10 min-w-[160px]">Họ tên võ sinh</th>
-                        {dayArray.map(d => (
-                          <th key={d} className="px-1.5 py-2 border-l border-blue-800 min-w-[28px]">{d}</th>
-                        ))}
-                        <th className="px-2 py-2 border-l border-blue-800 min-w-[90px]">Tỷ lệ vắng</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {filteredStudents.map(s => {
-                        const stats = getStudentMonthStats(s.id, selectedMonth);
-                        return (
-                          <tr key={s.id} className="hover:bg-slate-50">
-                            <td className="px-3 py-2 text-left font-semibold sticky left-0 bg-white z-10 border-r border-slate-200">
-                              <div className="truncate max-w-[150px]">{s.fullName}</div>
-                              <div className="text-[10px] text-slate-400 font-normal">{s.belt}</div>
-                            </td>
-                            {dayArray.map(d => {
-                              const status = attendance[selectedMonth]?.[s.id]?.[d];
-                              return (
-                                <td
-                                  key={d}
-                                  onClick={() => toggleAttendance(s.id, d)}
-                                  className="border-l border-slate-200 cursor-pointer select-none hover:bg-slate-100 p-0.5"
-                                >
-                                  {status === 'P' && <span className="inline-block w-6 h-6 leading-6 rounded bg-emerald-500 text-white font-bold">P</span>}
-                                  {status === 'A' && <span className="inline-block w-6 h-6 leading-6 rounded bg-red-500 text-white font-bold">A</span>}
-                                  {!status && <span className="inline-block w-6 h-6 leading-6 text-slate-300">·</span>}
-                                </td>
-                              );
-                            })}
-                            <td className={`px-2 py-2 border-l border-slate-200 font-bold ${stats.isAutoDropped ? 'bg-red-100 text-red-700' : 'text-slate-700'}`}>
-                              {stats.absentRate}%
-                              {stats.isAutoDropped && <div className="text-[10px]">Nghỉ học</div>}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 3: QUẢN LÝ THU HỌC PHÍ */}
-            {activeTab === 'tuition' && (
-              <div className="bg-white rounded-xl shadow-sm overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
-                    <thead className="bg-vovinam-blue text-white uppercase text-xs">
-                      <tr>
-                        <th className="px-3 py-3">Võ sinh</th>
-                        <th className="px-3 py-3">Học phí chuẩn</th>
-                        <th className="px-3 py-3">Miễn giảm</th>
-                        <th className="px-3 py-3">Phải đóng</th>
-                        <th className="px-3 py-3 text-center">Trạng thái</th>
-                        <th className="px-3 py-3 text-center">Phiếu thu</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {filteredStudents.map(s => {
-                        const dropped = isStudentDropped(s, selectedMonth);
-                        const discount = Number(s.discount) || 0;
-                        const fee = dropped ? 0 : Math.max(0, BASE_TUITION - discount);
-                        const payInfo = tuition[selectedMonth]?.[s.id];
-
-                        return (
-                          <tr key={s.id} className="hover:bg-slate-50">
-                            <td className="px-3 py-3">
-                              <div className="font-bold text-vovinam-dark">{s.fullName}</div>
-                              <div className="text-xs text-slate-500">{s.unit} • {s.belt}</div>
-                            </td>
-                            <td className="px-3 py-3">{formatVND(BASE_TUITION)}</td>
-                            <td className="px-3 py-3 text-amber-600 font-medium">
-                              {discount > 0 ? `-${formatVND(discount)}` : '0 đ'}
-                            </td>
-                            <td className="px-3 py-3 font-bold text-vovinam-blue">
-                              {dropped ? <span className="text-slate-400">0 đ</span> : formatVND(fee)}
-                            </td>
-                            <td className="px-3 py-3 text-center">
-                              {dropped ? (
-                                <span className="px-2.5 py-1 text-xs font-bold rounded-full bg-red-100 text-red-700">
-                                  Nghỉ học (Miễn tính)
-                                </span>
-                              ) : (
-                                <button
-                                  onClick={() => toggleTuitionPaid(s.id)}
-                                  className={`px-3 py-1 rounded-full text-xs font-bold transition ${
-                                    payInfo?.paid
-                                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                      : 'bg-amber-100 text-amber-800 hover:bg-amber-200'
-                                  }`}
-                                >
-                                  {payInfo?.paid ? `Đã đóng (${payInfo.date})` : 'Chưa đóng - Bấm thu'}
-                                </button>
-                              )}
-                            </td>
-                            <td className="px-3 py-3 text-center">
-                              <button
-                                onClick={() => setReceiptStudent(s)}
-                                className="px-2.5 py-1 bg-vovinam-blue text-vovinam-gold text-xs font-semibold rounded hover:bg-vovinam-dark transition"
-                              >
-                                Tạo phiếu thu
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 4: CÀI ĐẶT (CHỈ ADMIN) */}
-            {activeTab === 'settings' && isAdmin && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <div className="bg-white p-5 rounded-xl shadow-sm space-y-4">
-                  <h2 className="font-bold text-lg text-vovinam-blue border-b pb-2">Thông tin chung & Logo</h2>
-                  <div>
-                    <label className="block text-sm font-medium mb-1">Tên trang web / Câu lạc bộ</label>
-                    <input
-                      type="text"
-                      value={config.clubName}
-                      onChange={e => setConfig(prev => ({ ...prev, clubName: e.target.value }))}
-                      className="w-full px-3 py-2 border rounded-lg text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium mb-1">Đăng tải Logo mới</label>
-                    <div className="flex items-center gap-4">
-                      {config.logoUrl ? (
-                        <img src={config.logoUrl} alt="Logo" className="w-14 h-14 rounded-full object-cover border" />
-                      ) : (
-                        <DefaultLogo className="w-14 h-14" />
-                      )}
-                      <input type="file" accept="image/*" onChange={handleLogoUpload} className="text-xs" />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium mb-1">Link nhóm Zalo thông báo học phí</label>
-                    <input
-                      type="url"
-                      value={config.zaloGroupLink}
-                      onChange={e => setConfig(prev => ({ ...prev, zaloGroupLink: e.target.value }))}
-                      placeholder="https://zalo.me/g/..."
-                      className="w-full px-3 py-2 border rounded-lg text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div className="bg-white p-5 rounded-xl shadow-sm space-y-4">
-                  <h2 className="font-bold text-lg text-vovinam-blue border-b pb-2">Quản lý Gmail được cấp quyền</h2>
-                  <div className="flex gap-2">
-                    <input
-                      type="email"
-                      value={newAllowedEmail}
-                      onChange={e => setNewAllowedEmail(e.target.value)}
-                      placeholder="Nhập Gmail huấn luyện viên..."
-                      className="flex-1 px-3 py-2 border rounded-lg text-sm"
-                    />
-                    <button
-                      onClick={() => {
-                        const em = newAllowedEmail.trim().toLowerCase();
-                        if (em && !config.allowedEmails.includes(em)) {
-                          setConfig(prev => ({ ...prev, allowedEmails: [...prev.allowedEmails, em] }));
-                          setNewAllowedEmail('');
-                        }
-                      }}
-                      className="bg-vovinam-blue text-vovinam-gold font-semibold px-4 py-2 rounded-lg text-sm"
-                    >
-                      Thêm
-                    </button>
-                  </div>
-                  <ul className="divide-y divide-slate-100">
-                    {config.allowedEmails.map(em => (
-                      <li key={em} className="py-2 flex items-center justify-between text-sm">
-                        <span>{em}</span>
-                        <button
-                          onClick={() => setConfig(prev => ({ ...prev, allowedEmails: prev.allowedEmails.filter(x => x !== em) }))}
-                          className="text-red-500 text-xs font-semibold hover:underline"
-                        >
-                          Thu hồi
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            )}
-          </main>
-
-          {/* MODAL THÊM / SỬA HỌC SINH */}
-          {showStudentModal && (
-            <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 no-print">
-              <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl">
-                <h2 className="text-lg font-bold text-vovinam-blue mb-4">
-                  {editingStudent ? 'Cập nhật hồ sơ võ sinh' : 'Thêm võ sinh mới'}
-                </h2>
-                <form onSubmit={handleSaveStudent} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <label className="block font-medium mb-1">Họ và tên *</label>
-                    <input name="fullName" required defaultValue={editingStudent?.fullName} className="w-full px-3 py-2 border rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Ngày tháng năm sinh</label>
-                    <input name="dob" type="date" defaultValue={editingStudent?.dob} className="w-full px-3 py-2 border rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Số CCCD</label>
-                    <input name="cccd" defaultValue={editingStudent?.cccd} className="w-full px-3 py-2 border rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Địa chỉ liên lạc</label>
-                    <input name="address" defaultValue={editingStudent?.address} className="w-full px-3 py-2 border rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Số điện thoại phụ huynh</label>
-                    <input name="parentPhone" defaultValue={editingStudent?.parentPhone} className="w-full px-3 py-2 border rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Số điện thoại cá nhân</label>
-                    <input name="personalPhone" defaultValue={editingStudent?.personalPhone} className="w-full px-3 py-2 border rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Đơn vị</label>
-                    <select name="unit" defaultValue={editingStudent?.unit || DEFAULT_UNITS[0]} className="w-full px-3 py-2 border rounded-lg bg-white">
-                      {allUnits.map(u => <option key={u} value={u}>{u}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Cấp đai hiện tại</label>
-                    <select name="belt" defaultValue={editingStudent?.belt || BELT_LEVELS[0]} className="w-full px-3 py-2 border rounded-lg bg-white">
-                      {BELT_LEVELS.map(b => <option key={b} value={b}>{b}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Miễn giảm học phí (VNĐ)</label>
-                    <input name="discount" type="number" min="0" step="10000" defaultValue={editingStudent?.discount || 0} className="w-full px-3 py-2 border rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Trạng thái học tập</label>
-                    <select name="status" defaultValue={editingStudent?.status || 'active'} className="w-full px-3 py-2 border rounded-lg bg-white">
-                      <option value="active">Đang học</option>
-                      <option value="dropped">Đã nghỉ học (Thủ công)</option>
-                    </select>
-                  </div>
-
-                  <div className="sm:col-span-2 flex justify-end gap-2 mt-4 pt-3 border-t">
-                    <button type="button" onClick={() => setShowStudentModal(false)} className="px-4 py-2 rounded-lg border text-slate-600 font-medium">
-                      Hủy
-                    </button>
-                    <button type="submit" className="px-5 py-2 rounded-lg bg-vovinam-blue text-vovinam-gold font-bold">
-                      Lưu hồ sơ
-                    </button>
-                  </div>
-                </form>
+              <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                <table class="w-full text-sm text-left">
+                  <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                    <tr>
+                      <th class="px-3 py-2.5">Email / Mật khẩu</th>
+                      <th class="px-3 py-2.5 text-center">Quyền mở rộng</th>
+                      <th class="px-3 py-2.5 text-center w-16">Xóa</th>
+                    </tr>
+                  </thead>
+                  <tbody id="gmailUsersTableBody" class="divide-y divide-slate-100"></tbody>
+                </table>
               </div>
             </div>
-          )}
-
-          {/* MODAL PHIẾU THU HỌC PHÍ (IN ĐƯỢC) */}
-          {receiptStudent && (
-            <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50">
-              <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border-t-8 border-vovinam-blue">
-                <div className="flex items-center gap-3 border-b pb-4 mb-4">
-                  {config.logoUrl ? (
-                    <img src={config.logoUrl} alt="Logo" className="w-12 h-12 rounded-full object-cover border" />
-                  ) : (
-                    <DefaultLogo className="w-12 h-12" />
-                  )}
-                  <div>
-                    <h2 className="font-bold text-lg text-vovinam-blue uppercase">PHIẾU THU HỌC PHÍ VOVINAM</h2>
-                    <p className="text-xs text-slate-500">{config.clubName}</p>
-                  </div>
-                </div>
-
-                <div className="space-y-2 text-sm mb-4">
-                  <p><strong>Họ tên võ sinh:</strong> {receiptStudent.fullName} ({receiptStudent.id})</p>
-                  <p><strong>Ngày sinh:</strong> {receiptStudent.dob || '-'} | <strong>CCCD:</strong> {receiptStudent.cccd || '-'}</p>
-                  <p><strong>Đơn vị:</strong> {receiptStudent.unit} | <strong>Cấp đai:</strong> {receiptStudent.belt}</p>
-                  <p><strong>SĐT Phụ huynh:</strong> {receiptStudent.parentPhone || '-'} | <strong>Địa chỉ:</strong> {receiptStudent.address || '-'}</p>
-                  <p><strong>Mức học phí chuẩn:</strong> {formatVND(BASE_TUITION)}/tháng</p>
-                  <p><strong>Miễn giảm hoàn cảnh:</strong> {formatVND(receiptStudent.discount || 0)}/tháng</p>
-                  <p className="text-base font-bold text-vovinam-blue pt-1">
-                    Số tiền cần đóng/tháng: {formatVND(Math.max(0, BASE_TUITION - (Number(receiptStudent.discount) || 0)))}
-                  </p>
-                </div>
-
-                <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm mb-5">
-                  <p className="font-bold text-amber-800 mb-1">Các tháng đang thiếu học phí:</p>
-                  {getMissingMonths(receiptStudent).length > 0 ? (
-                    <p className="text-red-600 font-semibold">{getMissingMonths(receiptStudent).join(', ')}</p>
-                  ) : (
-                    <p className="text-emerald-700 font-semibold">Đã hoàn thành đầy đủ (hoặc đang nghỉ học)!</p>
-                  )}
-                </div>
-
-                <div className="flex justify-end gap-2 no-print">
-                  <button onClick={() => setReceiptStudent(null)} className="px-4 py-2 rounded-lg border text-sm font-medium">
-                    Đóng
-                  </button>
-                  <button onClick={() => window.print()} className="px-4 py-2 rounded-lg bg-vovinam-blue text-vovinam-gold text-sm font-bold">
-                    In phiếu thu
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          </div>
         </div>
-      );
+      </section>
+    </main>
+
+    <!-- Footer bản quyền -->
+    <footer class="bg-vovinam-dark text-white/90 py-4 px-4 text-center border-t border-vovinam-gold/30 mt-auto">
+      <p class="text-xs sm:text-sm font-semibold">
+        Bản quyền thuộc về <span class="text-vovinam-gold font-bold">Thạc sĩ Lâm Thành Nhân</span>. Hotline:
+        <a href="tel:0833344775" class="text-vovinam-gold hover:underline font-bold">0833344775</a>
+      </p>
+    </footer>
+  </div>
+
+  <!-- ======================== MODAL CHỈNH SỬA ADMIN ======================== -->
+  <div id="editAdminModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden">
+      <div class="bg-vovinam-dark px-6 py-4 flex items-center justify-between text-white">
+        <h3 class="font-bold flex items-center gap-2"><i data-lucide="user-cog" class="w-5 h-5 text-vovinam-gold"></i> Sửa tài khoản Admin</h3>
+        <button onclick="closeEditAdminModal()" class="text-slate-300 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form onsubmit="saveEditAdmin(event)" class="p-6 space-y-4">
+        <input type="hidden" id="editAdminIndex" />
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Tên đăng nhập</label>
+          <input id="editAdminUsername" type="text" disabled class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-sm text-slate-600" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Tên hiển thị</label>
+          <input id="editAdminDisplayName" type="text" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới</label>
+          <input id="editAdminPassword" type="text" required minlength="4" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeEditAdminModal()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-vovinam-primary text-white text-sm font-bold">Lưu thay đổi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================== MODAL THÊM / SỬA HỌC SINH ======================== -->
+  <div id="studentModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden my-8">
+      <div class="bg-vovinam-dark px-6 py-4 flex items-center justify-between text-white">
+        <h3 id="studentModalTitle" class="font-bold text-lg flex items-center gap-2">
+          <i data-lucide="user-plus" class="w-5 h-5 text-vovinam-gold"></i> Thêm học sinh mới
+        </h3>
+        <button onclick="closeStudentModal()" class="text-slate-300 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="studentForm" onsubmit="saveStudent(event)" class="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+        <input type="hidden" id="stuId" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-bold text-slate-700 mb-1">Họ và tên <span class="text-red-500">*</span></label>
+            <input id="stuName" type="text" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Ngày tháng năm sinh</label>
+            <input id="stuDob" type="date" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Số CCCD</label>
+            <input id="stuCccd" type="text" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">SĐT Phụ huynh</label>
+            <input id="stuParentPhone" type="tel" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">SĐT Cá nhân</label>
+            <input id="stuPhone" type="tel" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-bold text-slate-700 mb-1">Địa chỉ liên lạc</label>
+            <input id="stuAddress" type="text" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Đơn vị / CLB <span class="text-red-500">*</span></label>
+            <input id="stuUnit" type="text" required placeholder="VD: CLB Vovinam Dĩ An" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Cấp đai hiện tại</label>
+            <select id="stuBelt" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:border-vovinam-primary outline-none"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Trạng thái</label>
+            <select id="stuStatus" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:border-vovinam-primary outline-none">
+              <option value="Đang học">Đang học</option>
+              <option value="Nghỉ học">Nghỉ học</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Miễn giảm học phí (VNĐ)</label>
+            <input id="stuDiscount" type="number" min="0" max="300000" step="10000" value="0"
+              class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-4 border-t border-slate-100">
+          <button type="button" onclick="closeStudentModal()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold">Hủy</button>
+          <button type="submit" class="px-5 py-2 rounded-xl bg-vovinam-primary text-white text-sm font-bold shadow">Lưu thông tin</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================== MODAL ĐỔI MẬT KHẨU ======================== -->
+  <div id="changePasswordModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden">
+      <div class="bg-vovinam-dark px-6 py-4 flex items-center justify-between text-white">
+        <h3 class="font-bold flex items-center gap-2"><i data-lucide="key-round" class="w-5 h-5 text-vovinam-gold"></i> Đổi mật khẩu</h3>
+        <button onclick="closeChangePasswordModal()" class="text-slate-300 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form onsubmit="handleChangePassword(event)" class="p-6 space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu hiện tại</label>
+          <input id="oldPassInput" type="password" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới</label>
+          <input id="newPassInput" type="password" required minlength="4" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Xác nhận mật khẩu mới</label>
+          <input id="confirmPassInput" type="password" required minlength="4" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:border-vovinam-primary outline-none" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeChangePasswordModal()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-vovinam-primary text-white text-sm font-bold">Cập nhật</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================== MODAL PHIẾU THU ======================== -->
+  <div id="receiptModal" class="fixed inset-0 z-50 hidden bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-3xl shadow-2xl w-full max-w-xl overflow-hidden my-8">
+      <div class="bg-vovinam-dark px-5 py-3 flex items-center justify-between text-white no-print">
+        <span class="font-bold text-sm flex items-center gap-2"><i data-lucide="receipt" class="w-4 h-4 text-vovinam-gold"></i> Phiếu thu học phí</span>
+        <div class="flex items-center gap-2">
+          <button onclick="window.print()" class="px-3 py-1.5 rounded-lg bg-vovinam-gold text-vovinam-dark text-xs font-bold flex items-center gap-1 hover:bg-yellow-300">
+            <i data-lucide="printer" class="w-3.5 h-3.5"></i> In / Lưu PDF
+          </button>
+          <button onclick="closeReceiptModal()" class="text-slate-300 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+        </div>
+      </div>
+
+      <div id="receiptPrintArea" class="p-6 sm:p-8 bg-white text-slate-800 space-y-5">
+        <div class="flex items-center justify-between border-b-2 border-vovinam-primary pb-4">
+          <div class="flex items-center gap-3">
+            <div class="w-16 h-16 rounded-full border border-slate-200 flex items-center justify-center overflow-hidden bg-white p-0.5">
+              <img id="receiptLogoImg" src="" alt="Logo" class="w-full h-full object-cover rounded-full hidden" />
+              <div id="receiptLogoFallback" class="w-full h-full bg-vovinam-primary text-vovinam-gold font-extrabold flex items-center justify-center rounded-full">VVN</div>
+            </div>
+            <div>
+              <h2 class="text-lg font-extrabold text-vovinam-dark leading-tight">VOVINAM - VIỆT VÕ ĐẠO</h2>
+              <p class="text-xs text-slate-500">Hệ Thống Quản Lí Học Sinh & Học Phí</p>
+            </div>
+          </div>
+          <div class="text-right">
+            <span class="inline-block px-2.5 py-1 rounded bg-vovinam-gold/20 text-vovinam-dark font-bold text-xs uppercase">Phiếu Thu Học Phí</span>
+            <p id="receiptDateText" class="text-[11px] text-slate-500 mt-1"></p>
+          </div>
+        </div>
+
+        <div id="receiptStudentInfo" class="grid grid-cols-2 gap-y-2 gap-x-4 text-sm bg-slate-50 p-4 rounded-xl border border-slate-200"></div>
+
+        <table class="w-full text-sm border border-slate-200 rounded-lg overflow-hidden">
+          <tbody id="receiptDetailBody" class="divide-y divide-slate-200"></tbody>
+        </table>
+
+        <div id="receiptMissingMonthsBox" class="p-3.5 rounded-xl text-sm"></div>
+
+        <div class="grid grid-cols-2 gap-4 pt-6 text-center text-xs text-slate-600">
+          <div>
+            <p class="font-bold text-slate-800">Người nộp tiền</p>
+            <p class="italic text-[11px]">(Ký và ghi rõ họ tên)</p>
+            <div class="h-14"></div>
+          </div>
+          <div>
+            <p class="font-bold text-slate-800">Người thu tiền / HLV</p>
+            <p class="italic text-[11px]">(Ký và ghi rõ họ tên)</p>
+            <div class="h-14"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================== JAVASCRIPT LOGIC ======================== -->
+  <script>
+    const BASE_TUITION = 300000;
+    const STORAGE_KEY = 'VOVINAM_SPA_CLEAN_V3';
+    const BELTS = [
+      'Tự vệ', 'Nhập môn', 'Lam đai', 'Lam đai I', 'Lam đai II', 'Lam đai III',
+      'Hoàng đai', 'Hoàng đai I', 'Hoàng đai II', 'Hoàng đai III',
+      'Chuẩn hồng đai', 'Hồng đai'
+    ];
+    const DAY_LABELS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+    const SCHEDULE_DAYS = {
+      all: [0, 1, 2, 3, 4, 5, 6],
+      '246': [1, 3, 5],
+      '357': [2, 4, 6],
+      weekend: [0, 6]
+    };
+    const SCHEDULE_LABELS = {
+      all: 'Tất cả các ngày trong tháng',
+      '246': 'Lịch 2-4-6 (Thứ 2, 4, 6)',
+      '357': 'Lịch 3-5-7 (Thứ 3, 5, 7)',
+      weekend: 'Cuối tuần (Thứ 7, CN)'
+    };
+
+    function getCurrentMonthStr() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     }
 
-    const root = ReactDOM.createRoot(document.getElementById('root'));
-    root.render(<App />);
+    function createDefaultData() {
+      const curMonth = getCurrentMonthStr();
+      const prev = new Date();
+      prev.setMonth(prev.getMonth() - 1);
+      const prevMonth = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+
+      return {
+        adminAccounts: [
+          { username: 'admin', displayName: 'Quản trị viên chính', password: 'admin123' }
+        ],
+        siteLocked: false,
+        logoBase64: '',
+        zaloLink: 'https://zalo.me/',
+        gmailUsers: [
+          {
+            email: 'hlv.vovinam@gmail.com',
+            password: '123456',
+            permissions: { students: false, tuition: false }
+          }
+        ],
+        clubSchedules: {
+          'CLB Vovinam Dĩ An': '246',
+          'CLB Vovinam Thủ Đức': '357',
+          'CLB Vovinam Quận 1': 'weekend'
+        },
+        students: [
+          {
+            id: 'HS001', name: 'Nguyễn Minh Quân', dob: '2010-05-12', cccd: '079210001234',
+            address: '123 Lê Lợi, Dĩ An', parentPhone: '0901234567', phone: '0907654321',
+            unit: 'CLB Vovinam Dĩ An', belt: 'Lam đai II', status: 'Đang học', discount: 0
+          },
+          {
+            id: 'HS002', name: 'Trần Thảo Vy', dob: '2012-08-20', cccd: '079312005678',
+            address: '45 Nguyễn An Ninh, Dĩ An', parentPhone: '0912345678', phone: '',
+            unit: 'CLB Vovinam Dĩ An', belt: 'Lam đai I', status: 'Đang học', discount: 100000
+          },
+          {
+            id: 'HS003', name: 'Lê Hoàng Nam', dob: '2008-11-03', cccd: '079208009012',
+            address: '89 Võ Văn Ngân, Thủ Đức', parentPhone: '0987654321', phone: '0978123456',
+            unit: 'CLB Vovinam Thủ Đức', belt: 'Hoàng đai', status: 'Đang học', discount: 0
+          },
+          {
+            id: 'HS004', name: 'Phạm Gia Bảo', dob: '2011-02-14', cccd: '079211003456',
+            address: '12 Kha Vạn Cân, Thủ Đức', parentPhone: '0933445566', phone: '',
+            unit: 'CLB Vovinam Thủ Đức', belt: 'Lam đai', status: 'Đang học', discount: 0
+          },
+          {
+            id: 'HS005', name: 'Võ Ngọc Ánh', dob: '2009-09-25', cccd: '079309007890',
+            address: '56 Nguyễn Thị Minh Khai, Q.1', parentPhone: '0944556677', phone: '0944889900',
+            unit: 'CLB Vovinam Quận 1', belt: 'Lam đai III', status: 'Đang học', discount: 50000
+          },
+          {
+            id: 'HS006', name: 'Đặng Tuấn Kiệt', dob: '2013-03-08', cccd: '079213004455',
+            address: '21 Lý Tự Trọng, Q.1', parentPhone: '0966778899', phone: '',
+            unit: 'CLB Vovinam Quận 1', belt: 'Tự vệ', status: 'Đang học', discount: 0
+          }
+        ],
+        attendance: {
+          [curMonth]: {
+            HS001: { 2: 'P', 4: 'P', 7: 'P', 9: 'T', 11: 'P' },
+            HS002: { 2: 'P', 4: 'P', 7: 'P', 9: 'P', 11: 'P' },
+            HS004: { 1: 'V', 3: 'V', 5: 'V', 8: 'V', 10: 'V', 12: 'P' }
+          }
+        },
+        tuitionPaid: {
+          [prevMonth]: { HS001: true, HS002: true, HS003: false, HS004: true, HS005: true, HS006: true },
+          [curMonth]: { HS001: true, HS002: false, HS003: false, HS004: false, HS005: true, HS006: false }
+        }
+      };
+    }
+
+    let appData = loadData();
+    let currentUser = null;
+    let loginMode = 'admin';
+
+    function loadData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed.adminAccounts) || parsed.adminAccounts.length === 0) {
+            parsed.adminAccounts = [{ username: 'admin', displayName: 'Quản trị viên chính', password: parsed.adminPassword || 'admin123' }];
+          }
+          return parsed;
+        }
+      } catch (e) { console.error(e); }
+      const def = createDefaultData();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(def));
+      return def;
+    }
+
+    function saveData() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
+      } catch (e) {
+        showToast('Bộ nhớ trình duyệt đầy! Hãy giảm kích thước ảnh Logo.', 'error');
+      }
+    }
+
+    function formatVND(n) {
+      return Number(n || 0).toLocaleString('vi-VN') + ' ₫';
+    }
+
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toastContainer');
+      const colors = {
+        success: 'bg-emerald-600 text-white border-emerald-700',
+        error: 'bg-rose-600 text-white border-rose-700',
+        info: 'bg-vovinam-primary text-white border-vovinam-dark',
+        warning: 'bg-amber-500 text-white border-amber-600'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-sm font-medium transition-all duration-300 ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateX(20px)';
+        setTimeout(() => el.remove(), 300);
+      }, 3000);
+    }
+
+    function applyLogoToUI() {
+      const src = appData.logoBase64;
+      [['loginLogoImg', 'loginLogoFallback'], ['headerLogoImg', 'headerLogoFallback'],
+       ['settingsLogoPreview', 'settingsLogoFallback'], ['receiptLogoImg', 'receiptLogoFallback']].forEach(([i, f]) => {
+        const img = document.getElementById(i), fb = document.getElementById(f);
+        if (!img || !fb) return;
+        if (src) { img.src = src; img.classList.remove('hidden'); fb.classList.add('hidden'); }
+        else { img.classList.add('hidden'); fb.classList.remove('hidden'); }
+      });
+    }
+
+    function getUniqueClubs() {
+      return [...new Set(appData.students.map(s => s.unit).filter(Boolean))];
+    }
+
+    function getFilteredDaysOfMonth(monthStr, scheduleKey) {
+      const [year, month] = monthStr.split('-').map(Number);
+      const daysInMonth = new Date(year, month, 0).getDate();
+      const allowed = SCHEDULE_DAYS[scheduleKey] || SCHEDULE_DAYS.all;
+      const result = [];
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dt = new Date(year, month - 1, d);
+        const dow = dt.getDay();
+        if (allowed.includes(dow)) {
+          result.push({ day: d, dow, label: DAY_LABELS[dow], isWeekend: dow === 0 || dow === 6 });
+        }
+      }
+      return result;
+    }
+
+    function getAbsenceStats(studentId, monthStr) {
+      const rec = appData.attendance[monthStr]?.[studentId] || {};
+      let totalMarked = 0, absentCount = 0;
+      Object.values(rec).forEach(v => {
+        if (v === 'P' || v === 'V' || v === 'T') {
+          totalMarked++;
+          if (v === 'V') absentCount++;
+        }
+      });
+      const rate = totalMarked > 0 ? Math.round((absentCount / totalMarked) * 100) : 0;
+      return { totalMarked, absentCount, rate, isDropped: rate >= 80 && totalMarked > 0 };
+    }
+
+    // ---------- ĐĂNG NHẬP ----------
+    function switchLoginTab(mode) {
+      loginMode = mode;
+      const btnA = document.getElementById('tabLoginAdmin');
+      const btnG = document.getElementById('tabLoginGmail');
+      const label = document.getElementById('loginUserLabel');
+      const input = document.getElementById('loginUsername');
+
+      if (mode === 'admin') {
+        btnA.className = 'py-2.5 text-sm font-semibold rounded-lg transition-all bg-vovinam-primary text-white shadow-sm flex items-center justify-center gap-2';
+        btnG.className = 'py-2.5 text-sm font-semibold rounded-lg transition-all text-slate-600 hover:text-vovinam-primary flex items-center justify-center gap-2';
+        label.textContent = 'Tài khoản Admin';
+        input.type = 'text';
+        input.placeholder = 'Nhập admin...';
+      } else {
+        btnG.className = 'py-2.5 text-sm font-semibold rounded-lg transition-all bg-vovinam-primary text-white shadow-sm flex items-center justify-center gap-2';
+        btnA.className = 'py-2.5 text-sm font-semibold rounded-lg transition-all text-slate-600 hover:text-vovinam-primary flex items-center justify-center gap-2';
+        label.textContent = 'Địa chỉ Gmail được cấp quyền';
+        input.type = 'email';
+        input.placeholder = 'vd: hlv.vovinam@gmail.com';
+      }
+      document.getElementById('loginError').classList.add('hidden');
+      lucide.createIcons();
+    }
+
+    function togglePasswordVisibility(id, btn) {
+      const inp = document.getElementById(id);
+      const isPass = inp.type === 'password';
+      inp.type = isPass ? 'text' : 'password';
+      btn.innerHTML = `<i data-lucide="${isPass ? 'eye-off' : 'eye'}" class="w-4 h-4"></i>`;
+      lucide.createIcons();
+    }
+
+    function handleLogin(e) {
+      e.preventDefault();
+      const user = document.getElementById('loginUsername').value.trim();
+      const pass = document.getElementById('loginPassword').value;
+      const err = document.getElementById('loginError');
+
+      if (loginMode === 'admin') {
+        const foundAdmin = appData.adminAccounts.find(a => a.username.toLowerCase() === user.toLowerCase() && a.password === pass);
+        if (foundAdmin) {
+          currentUser = { role: 'admin', username: foundAdmin.username, displayName: foundAdmin.displayName || foundAdmin.username };
+          enterApp();
+        } else {
+          err.textContent = 'Sai tài khoản hoặc mật khẩu Admin!';
+          err.classList.remove('hidden');
+        }
+      } else {
+        const found = appData.gmailUsers.find(u => u.email.toLowerCase() === user.toLowerCase() && u.password === pass);
+        if (found) {
+          currentUser = { role: 'gmail', email: found.email, displayName: found.email };
+          enterApp();
+        } else {
+          err.textContent = 'Gmail chưa được cấp quyền hoặc sai mật khẩu!';
+          err.classList.remove('hidden');
+        }
+      }
+    }
+
+    function enterApp() {
+      document.getElementById('loginScreen').classList.add('hidden');
+
+      if (appData.siteLocked && currentUser.role !== 'admin') {
+        document.getElementById('mainApp').classList.add('hidden');
+        document.getElementById('lockedScreen').classList.remove('hidden');
+        lucide.createIcons();
+        return;
+      }
+
+      document.getElementById('lockedScreen').classList.add('hidden');
+      document.getElementById('mainApp').classList.remove('hidden');
+      document.getElementById('currentUserName').textContent = currentUser.displayName || currentUser.email || currentUser.username;
+
+      const badge = document.getElementById('currentUserRoleBadge');
+      const tabAdmin = document.getElementById('navTabAdminSettings');
+      const tabStudents = document.getElementById('navTabStudents');
+      const tabTuition = document.getElementById('navTabTuition');
+      const headerLockBtn = document.getElementById('headerLockBtn');
+
+      if (currentUser.role === 'admin') {
+        badge.textContent = 'Quản trị viên (Admin)';
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-vovinam-gold text-vovinam-dark font-bold';
+        tabAdmin.classList.remove('hidden');
+        tabStudents.classList.remove('hidden');
+        tabTuition.classList.remove('hidden');
+        headerLockBtn.classList.remove('hidden');
+      } else {
+        const u = appData.gmailUsers.find(x => x.email === currentUser.email);
+        const perms = u?.permissions || { students: false, tuition: false };
+        badge.textContent = 'HLV (Gmail cấp quyền)';
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-blue-200 text-vovinam-dark font-bold';
+        tabAdmin.classList.add('hidden');
+        headerLockBtn.classList.add('hidden');
+        tabStudents.classList.toggle('hidden', !perms.students);
+        tabTuition.classList.toggle('hidden', !perms.tuition);
+      }
+
+      updateLockButtonsUI();
+      document.getElementById('attendanceMonthInput').value = getCurrentMonthStr();
+      document.getElementById('tuitionMonthInput').value = getCurrentMonthStr();
+      document.getElementById('zaloLinkInput').value = appData.zaloLink || '';
+
+      populateBeltDropdowns();
+      refreshClubDropdowns();
+      applyLogoToUI();
+      renderStudentsTable();
+      renderAdminAccountsTable();
+      renderGmailUsersTable();
+
+      if (currentUser.role === 'admin') switchMainTab('students');
+      else switchMainTab('attendance');
+
+      showToast(`Chào mừng ${currentUser.displayName}!`, 'success');
+    }
+
+    function handleLogout() {
+      currentUser = null;
+      document.getElementById('loginForm').reset();
+      document.getElementById('mainApp').classList.add('hidden');
+      document.getElementById('lockedScreen').classList.add('hidden');
+      document.getElementById('loginScreen').classList.remove('hidden');
+    }
+
+    function canAccessTab(tabName) {
+      if (currentUser?.role === 'admin') return true;
+      if (tabName === 'attendance') return true;
+      const u = appData.gmailUsers.find(x => x.email === currentUser?.email);
+      const perms = u?.permissions || {};
+      if (tabName === 'students') return Boolean(perms.students);
+      if (tabName === 'tuition') return Boolean(perms.tuition);
+      return false;
+    }
+
+    function switchMainTab(tabName) {
+      if (!canAccessTab(tabName)) {
+        showToast('Bạn không có quyền truy cập mục này!', 'warning');
+        return;
+      }
+      ['students', 'attendance', 'tuition', 'settings'].forEach(t => {
+        document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tabName);
+      });
+      document.querySelectorAll('.nav-tab-btn').forEach(btn => {
+        btn.className = btn.dataset.tab === tabName
+          ? 'nav-tab-btn px-4 py-3 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 border-vovinam-gold text-vovinam-gold flex items-center gap-2 transition'
+          : 'nav-tab-btn px-4 py-3 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 border-transparent text-slate-200 hover:text-white flex items-center gap-2 transition';
+      });
+      if (tabName === 'students') renderStudentsTable();
+      if (tabName === 'attendance') { refreshClubDropdowns(); onAttendanceClubChange(); }
+      if (tabName === 'tuition') renderTuitionTable();
+      if (tabName === 'settings') { renderAdminAccountsTable(); renderGmailUsersTable(); }
+      lucide.createIcons();
+    }
+
+    // ---------- ĐỔI MẬT KHẨU ----------
+    function openChangePasswordModal() {
+      document.getElementById('oldPassInput').value = '';
+      document.getElementById('newPassInput').value = '';
+      document.getElementById('confirmPassInput').value = '';
+      document.getElementById('changePasswordModal').classList.remove('hidden');
+    }
+    function closeChangePasswordModal() { document.getElementById('changePasswordModal').classList.add('hidden'); }
+    function handleChangePassword(e) {
+      e.preventDefault();
+      const oldP = document.getElementById('oldPassInput').value;
+      const newP = document.getElementById('newPassInput').value;
+      const cfP = document.getElementById('confirmPassInput').value;
+      if (newP !== cfP) return showToast('Xác nhận mật khẩu mới không khớp!', 'error');
+
+      if (currentUser.role === 'admin') {
+        const a = appData.adminAccounts.find(x => x.username === currentUser.username);
+        if (!a || a.password !== oldP) return showToast('Mật khẩu hiện tại không đúng!', 'error');
+        a.password = newP;
+      } else {
+        const u = appData.gmailUsers.find(x => x.email === currentUser.email);
+        if (!u || u.password !== oldP) return showToast('Mật khẩu hiện tại không đúng!', 'error');
+        u.password = newP;
+      }
+      saveData();
+      closeChangePasswordModal();
+      renderAdminAccountsTable();
+      renderGmailUsersTable();
+      showToast('Đã đổi mật khẩu thành công!', 'success');
+    }
+
+    // ---------- HỌC SINH ----------
+    function populateBeltDropdowns() {
+      document.getElementById('filterBelt').innerHTML = '<option value="">Tất cả cấp đai</option>' + BELTS.map(b => `<option value="${b}">${b}</option>`).join('');
+      document.getElementById('stuBelt').innerHTML = BELTS.map(b => `<option value="${b}">${b}</option>`).join('');
+    }
+
+    function refreshClubDropdowns() {
+      const clubs = getUniqueClubs();
+      const fUnit = document.getElementById('filterUnit');
+      const curUnit = fUnit.value;
+      fUnit.innerHTML = '<option value="">Tất cả CLB / Đơn vị</option>' + clubs.map(c => `<option value="${c}">${c}</option>`).join('');
+      if (clubs.includes(curUnit)) fUnit.value = curUnit;
+
+      const attClub = document.getElementById('attendanceClubSelect');
+      const curAtt = attClub.value;
+      attClub.innerHTML = clubs.map(c => `<option value="${c}">${c}</option>`).join('') + '<option value="__ALL__">Tất cả CLB</option>';
+      if (clubs.includes(curAtt) || curAtt === '__ALL__') attClub.value = curAtt;
+      else if (clubs.length > 0) attClub.value = clubs[0];
+    }
+
+    function renderStudentsTable() {
+      const q = document.getElementById('searchStudentInput').value.toLowerCase().trim();
+      const belt = document.getElementById('filterBelt').value;
+      const unit = document.getElementById('filterUnit').value;
+      const status = document.getElementById('filterStatus').value;
+
+      document.getElementById('statTotalStudents').textContent = appData.students.length;
+      document.getElementById('statActiveStudents').textContent = appData.students.filter(s => s.status === 'Đang học').length;
+      document.getElementById('statInactiveStudents').textContent = appData.students.filter(s => s.status !== 'Đang học').length;
+      document.getElementById('statDiscountStudents').textContent = appData.students.filter(s => Number(s.discount) > 0).length;
+
+      const filtered = appData.students.filter(s => {
+        const matchQ = !q || (s.name || '').toLowerCase().includes(q) || (s.phone || '').includes(q) || (s.parentPhone || '').includes(q) || (s.cccd || '').includes(q);
+        return matchQ && (!belt || s.belt === belt) && (!unit || s.unit === unit) && (!status || s.status === status);
+      });
+
+      const tbody = document.getElementById('studentsTableBody');
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-slate-400">Không tìm thấy môn sinh nào phù hợp.</td></tr>`;
+        return;
+      }
+
+      const isAdmin = currentUser?.role === 'admin';
+      tbody.innerHTML = filtered.map((s, idx) => `
+        <tr class="hover:bg-slate-50 transition">
+          <td class="px-4 py-3 text-center font-semibold text-slate-500">${idx + 1}</td>
+          <td class="px-4 py-3">
+            <div class="font-bold text-vovinam-dark">${s.name}</div>
+            <div class="text-xs text-slate-500">NS: ${s.dob || '---'} • Mã: ${s.id}</div>
+          </td>
+          <td class="px-4 py-3 text-xs space-y-0.5">
+            <div><span class="text-slate-400">CCCD:</span> ${s.cccd || '---'}</div>
+            <div><span class="text-slate-400">PH:</span> <span class="font-semibold">${s.parentPhone || '---'}</span></div>
+            ${s.phone ? `<div><span class="text-slate-400">CN:</span> ${s.phone}</div>` : ''}
+          </td>
+          <td class="px-4 py-3">
+            <div class="text-xs font-semibold text-slate-700">${s.unit || '---'}</div>
+            <span class="inline-block mt-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-vovinam-primary">${s.belt}</span>
+          </td>
+          <td class="px-4 py-3 text-right font-semibold ${Number(s.discount) > 0 ? 'text-amber-600' : 'text-slate-400'}">${formatVND(s.discount)}</td>
+          <td class="px-4 py-3 text-center">
+            <button onclick="toggleStudentStatus('${s.id}')" title="${isAdmin ? 'Nhấn để đổi trạng thái' : 'Chỉ Admin mới đổi được'}"
+              class="px-2.5 py-1 rounded-full text-xs font-bold transition ${s.status === 'Đang học' ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-rose-100 text-rose-700 hover:bg-rose-200'}">
+              ${s.status}
+            </button>
+          </td>
+          <td class="px-4 py-3 text-center">
+            <div class="flex items-center justify-center gap-1.5">
+              <button onclick="openStudentModal('${s.id}')" class="p-1.5 rounded-lg bg-slate-100 hover:bg-vovinam-primary hover:text-white text-slate-600 transition" title="Sửa">
+                <i data-lucide="pencil" class="w-4 h-4"></i>
+              </button>
+              ${isAdmin ? `<button onclick="deleteStudent('${s.id}')" class="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-600 transition" title="Xóa">
+                <i data-lucide="trash-2" class="w-4 h-4"></i>
+              </button>` : ''}
+            </div>
+          </td>
+        </tr>
+      `).join('');
+      lucide.createIcons();
+    }
+
+    function openStudentModal(id = null) {
+      document.getElementById('studentForm').reset();
+      if (id) {
+        const s = appData.students.find(x => x.id === id);
+        if (!s) return;
+        document.getElementById('studentModalTitle').innerHTML = '<i data-lucide="pencil" class="w-5 h-5 text-vovinam-gold"></i> Cập nhật học sinh';
+        document.getElementById('stuId').value = s.id;
+        document.getElementById('stuName').value = s.name || '';
+        document.getElementById('stuDob').value = s.dob || '';
+        document.getElementById('stuCccd').value = s.cccd || '';
+        document.getElementById('stuParentPhone').value = s.parentPhone || '';
+        document.getElementById('stuPhone').value = s.phone || '';
+        document.getElementById('stuAddress').value = s.address || '';
+        document.getElementById('stuUnit').value = s.unit || '';
+        document.getElementById('stuBelt').value = s.belt || BELTS[0];
+        document.getElementById('stuStatus').value = s.status || 'Đang học';
+        document.getElementById('stuDiscount').value = s.discount || 0;
+      } else {
+        document.getElementById('studentModalTitle').innerHTML = '<i data-lucide="user-plus" class="w-5 h-5 text-vovinam-gold"></i> Thêm học sinh mới';
+        document.getElementById('stuId').value = '';
+        document.getElementById('stuDiscount').value = 0;
+      }
+      document.getElementById('studentModal').classList.remove('hidden');
+      lucide.createIcons();
+    }
+    function closeStudentModal() { document.getElementById('studentModal').classList.add('hidden'); }
+
+    function saveStudent(e) {
+      e.preventDefault();
+      const id = document.getElementById('stuId').value;
+      const obj = {
+        id: id || ('HS' + String(Date.now()).slice(-4)),
+        name: document.getElementById('stuName').value.trim(),
+        dob: document.getElementById('stuDob').value,
+        cccd: document.getElementById('stuCccd').value.trim(),
+        parentPhone: document.getElementById('stuParentPhone').value.trim(),
+        phone: document.getElementById('stuPhone').value.trim(),
+        address: document.getElementById('stuAddress').value.trim(),
+        unit: document.getElementById('stuUnit').value.trim(),
+        belt: document.getElementById('stuBelt').value,
+        status: document.getElementById('stuStatus').value,
+        discount: Math.min(BASE_TUITION, Math.max(0, Number(document.getElementById('stuDiscount').value) || 0))
+      };
+      if (id) {
+        const idx = appData.students.findIndex(x => x.id === id);
+        if (idx > -1) appData.students[idx] = obj;
+        showToast('Đã cập nhật học sinh!', 'success');
+      } else {
+        appData.students.push(obj);
+        showToast('Đã thêm học sinh mới!', 'success');
+      }
+      saveData(); refreshClubDropdowns(); renderStudentsTable(); closeStudentModal();
+    }
+
+    function toggleStudentStatus(id) {
+      if (currentUser?.role !== 'admin') {
+        showToast('Chỉ Admin mới có quyền chỉnh sửa trạng thái nghỉ học!', 'warning');
+        return;
+      }
+      const s = appData.students.find(x => x.id === id);
+      if (!s) return;
+      s.status = s.status === 'Đang học' ? 'Nghỉ học' : 'Đang học';
+      saveData(); renderStudentsTable();
+      showToast(`Đã chuyển ${s.name} sang: ${s.status}`, 'info');
+    }
+
+    function deleteStudent(id) {
+      if (currentUser?.role !== 'admin') return showToast('Chỉ Admin mới có quyền xóa!', 'warning');
+      appData.students = appData.students.filter(s => s.id !== id);
+      saveData(); refreshClubDropdowns(); renderStudentsTable();
+      showToast('Đã xóa học sinh.', 'info');
+    }
+
+    // ---------- EXCEL IMPORT/EXPORT ----------
+    function downloadStudentTemplate() {
+      const ws = XLSX.utils.json_to_sheet([{
+        'Họ tên': 'Nguyễn Văn A', 'Ngày sinh': '2010-01-15', 'Số CCCD': '079210000111',
+        'Địa chỉ': 'Dĩ An, TP.HCM', 'SĐT Phụ huynh': '0901112223', 'SĐT Cá nhân': '',
+        'Đơn vị': 'CLB Vovinam Dĩ An', 'Cấp đai': 'Lam đai', 'Trạng thái': 'Đang học', 'Miễn giảm': 0
+      }]);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Mau_HS');
+      XLSX.writeFile(wb, 'Mau_Danh_Sach_Vovinam.xlsx');
+    }
+
+    function handleImportExcel(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        try {
+          const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+          const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+          let count = 0;
+          rows.forEach((r, i) => {
+            const name = r['Họ tên'] || r['Ho ten'] || r['Name'];
+            if (!name) return;
+            appData.students.push({
+              id: 'HS' + String(Date.now() + i).slice(-4),
+              name: String(name).trim(), dob: String(r['Ngày sinh'] || ''),
+              cccd: String(r['Số CCCD'] || ''), address: String(r['Địa chỉ'] || ''),
+              parentPhone: String(r['SĐT Phụ huynh'] || ''), phone: String(r['SĐT Cá nhân'] || ''),
+              unit: String(r['Đơn vị'] || 'CLB Vovinam Dĩ An'), belt: String(r['Cấp đai'] || 'Tự vệ'),
+              status: String(r['Trạng thái'] || 'Đang học'), discount: Number(r['Miễn giảm'] || 0)
+            });
+            count++;
+          });
+          saveData(); refreshClubDropdowns(); renderStudentsTable();
+          showToast(`Đã nhập ${count} học sinh từ file Excel/CSV!`, 'success');
+        } catch { showToast('Lỗi đọc file Excel/CSV!', 'error'); }
+        e.target.value = '';
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function exportStudentsToExcel() {
+      const rows = appData.students.map((s, i) => ({
+        'STT': i + 1, 'Mã': s.id, 'Họ tên': s.name, 'Ngày sinh': s.dob, 'CCCD': s.cccd,
+        'Địa chỉ': s.address, 'SĐT PH': s.parentPhone, 'SĐT CN': s.phone, 'CLB': s.unit,
+        'Cấp đai': s.belt, 'Trạng thái': s.status, 'Miễn giảm': s.discount
+      }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'HocSinh');
+      XLSX.writeFile(wb, `Danh_Sach_Vovinam_${getCurrentMonthStr()}.xlsx`);
+      showToast('Đã xuất Excel danh sách học sinh!', 'success');
+    }
+
+    // ---------- ĐIỂM DANH THEO CLB & LỊCH TẬP CỐ ĐỊNH ----------
+    function onAttendanceClubChange() {
+      const club = document.getElementById('attendanceClubSelect').value;
+      const savedSchedule = (club && club !== '__ALL__' && appData.clubSchedules?.[club]) || 'all';
+      document.getElementById('attendanceScheduleSelect').value = savedSchedule;
+      renderAttendanceTable();
+    }
+
+    function onScheduleChange() {
+      const club = document.getElementById('attendanceClubSelect').value;
+      const sch = document.getElementById('attendanceScheduleSelect').value;
+      if (club && club !== '__ALL__') {
+        if (!appData.clubSchedules) appData.clubSchedules = {};
+        appData.clubSchedules[club] = sch;
+        saveData();
+      }
+      renderAttendanceTable();
+    }
+
+    function renderAttendanceTable() {
+      const club = document.getElementById('attendanceClubSelect').value;
+      const monthStr = document.getElementById('attendanceMonthInput').value || getCurrentMonthStr();
+      const scheduleKey = document.getElementById('attendanceScheduleSelect').value;
+      const daysList = getFilteredDaysOfMonth(monthStr, scheduleKey);
+
+      const students = club === '__ALL__' ? appData.students : appData.students.filter(s => s.unit === club);
+
+      document.getElementById('attendanceHeaderBanner').innerHTML = `
+        <span>CLB đang chọn: <strong>${club === '__ALL__' ? 'Tất cả CLB' : club}</strong> (${students.length} học sinh)</span>
+        <span>Lịch hiển thị: <strong>${SCHEDULE_LABELS[scheduleKey]}</strong> • Tổng <strong>${daysList.length} buổi</strong></span>
+      `;
+
+      const thead = document.getElementById('attendanceTableHead');
+      let headHtml = `<tr>
+        <th class="px-3 py-3 sticky left-0 bg-vovinam-dark z-10 min-w-[165px]">Họ tên môn sinh</th>`;
+      daysList.forEach(d => {
+        headHtml += `<th class="px-1.5 py-2 text-center min-w-[38px] ${d.isWeekend ? 'bg-vovinam-light/80 text-vovinam-gold' : ''}">
+          <div class="text-[10px] opacity-90">${d.label}</div>
+          <div class="text-xs font-extrabold">${String(d.day).padStart(2, '0')}</div>
+        </th>`;
+      });
+      headHtml += `<th class="px-3 py-3 text-center min-w-[110px]">Tỷ lệ vắng</th></tr>`;
+      thead.innerHTML = headHtml;
+
+      if (!appData.attendance[monthStr]) appData.attendance[monthStr] = {};
+
+      const cellColors = {
+        P: 'bg-emerald-500 text-white border-emerald-600',
+        V: 'bg-rose-500 text-white border-rose-600',
+        T: 'bg-amber-400 text-slate-900 border-amber-500',
+        '': 'bg-slate-100 text-slate-400 border-slate-200 hover:bg-slate-200'
+      };
+
+      const tbody = document.getElementById('attendanceTableBody');
+      if (students.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="${daysList.length + 2}" class="text-center py-8 text-slate-400">Chưa có học sinh trong CLB này.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = students.map(s => {
+        if (!appData.attendance[monthStr][s.id]) appData.attendance[monthStr][s.id] = {};
+        const rec = appData.attendance[monthStr][s.id];
+        const stats = getAbsenceStats(s.id, monthStr);
+
+        let row = `<tr class="hover:bg-slate-50">
+          <td class="px-3 py-2.5 sticky left-0 bg-white z-10 border-r border-slate-100">
+            <div class="font-bold text-vovinam-dark text-xs sm:text-sm">${s.name}</div>
+            <div class="text-[11px] text-slate-500">${s.belt}</div>
+          </td>`;
+        daysList.forEach(d => {
+          const val = rec[d.day] || '';
+          row += `<td class="px-1 py-2 text-center ${d.isWeekend ? 'bg-amber-50/40' : ''}">
+            <button onclick="cycleAttendance('${monthStr}', '${s.id}', ${d.day})"
+              class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border font-bold text-xs transition ${cellColors[val]}">
+              ${val || '·'}
+            </button>
+          </td>`;
+        });
+        row += `<td class="px-3 py-2.5 text-center">
+          <div class="font-bold text-xs ${stats.isDropped ? 'text-rose-600' : 'text-slate-700'}">${stats.rate}% (${stats.absentCount}/${stats.totalMarked})</div>
+          ${stats.isDropped ? `<span class="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">Nghỉ học</span>` : ''}
+        </td></tr>`;
+        return row;
+      }).join('');
+    }
+
+    function cycleAttendance(monthStr, studentId, dayNum) {
+      const order = ['', 'P', 'V', 'T'];
+      if (!appData.attendance[monthStr]) appData.attendance[monthStr] = {};
+      if (!appData.attendance[monthStr][studentId]) appData.attendance[monthStr][studentId] = {};
+      const cur = appData.attendance[monthStr][studentId][dayNum] || '';
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      appData.attendance[monthStr][studentId][dayNum] = next;
+      saveData();
+      renderAttendanceTable();
+    }
+
+    function markAllVisiblePresent() {
+      const club = document.getElementById('attendanceClubSelect').value;
+      const monthStr = document.getElementById('attendanceMonthInput').value || getCurrentMonthStr();
+      const scheduleKey = document.getElementById('attendanceScheduleSelect').value;
+      const daysList = getFilteredDaysOfMonth(monthStr, scheduleKey);
+      const students = club === '__ALL__' ? appData.students : appData.students.filter(s => s.unit === club);
+
+      if (!appData.attendance[monthStr]) appData.attendance[monthStr] = {};
+      students.forEach(s => {
+        if (!appData.attendance[monthStr][s.id]) appData.attendance[monthStr][s.id] = {};
+        daysList.forEach(d => { appData.attendance[monthStr][s.id][d.day] = 'P'; });
+      });
+      saveData();
+      renderAttendanceTable();
+      showToast('Đã chấm Có mặt (P) cho toàn bộ lịch hiển thị!', 'success');
+    }
+
+    function exportAttendanceToExcel() {
+      const club = document.getElementById('attendanceClubSelect').value;
+      const monthStr = document.getElementById('attendanceMonthInput').value || getCurrentMonthStr();
+      const scheduleKey = document.getElementById('attendanceScheduleSelect').value;
+      const daysList = getFilteredDaysOfMonth(monthStr, scheduleKey);
+      const students = club === '__ALL__' ? appData.students : appData.students.filter(s => s.unit === club);
+
+      const rows = students.map((s, i) => {
+        const rec = appData.attendance[monthStr]?.[s.id] || {};
+        const stats = getAbsenceStats(s.id, monthStr);
+        const obj = { 'STT': i + 1, 'Họ tên': s.name, 'CLB': s.unit };
+        daysList.forEach(d => { obj[`${d.label} ${String(d.day).padStart(2, '0')}`] = rec[d.day] || ''; });
+        obj['Tỷ lệ vắng'] = stats.rate + '%';
+        obj['Ghi chú'] = stats.isDropped ? 'Nghỉ học (>=80%)' : s.status;
+        return obj;
+      });
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'DiemDanh');
+      XLSX.writeFile(wb, `Diem_Danh_${monthStr}.xlsx`);
+      showToast('Đã xuất Excel điểm danh!', 'success');
+    }
+
+    // ---------- HỌC PHÍ & PHIẾU THU ----------
+    function renderTuitionTable() {
+      const monthStr = document.getElementById('tuitionMonthInput').value || getCurrentMonthStr();
+      if (!appData.tuitionPaid[monthStr]) appData.tuitionPaid[monthStr] = {};
+
+      let collected = 0, remaining = 0, paidCount = 0, unpaidCount = 0, exemptCount = 0;
+
+      document.getElementById('tuitionTableBody').innerHTML = appData.students.map((s, idx) => {
+        const abs = getAbsenceStats(s.id, monthStr);
+        const isExempt = s.status === 'Nghỉ học' || abs.isDropped;
+        const discount = Number(s.discount) || 0;
+        const payable = Math.max(0, BASE_TUITION - discount);
+        const isPaid = Boolean(appData.tuitionPaid[monthStr][s.id]);
+
+        if (isExempt) exemptCount++;
+        else if (isPaid) { collected += payable; paidCount++; }
+        else { remaining += payable; unpaidCount++; }
+
+        return `
+          <tr class="hover:bg-slate-50 transition ${isExempt ? 'bg-slate-50/70 opacity-80' : ''}">
+            <td class="px-4 py-3 text-center text-slate-500 font-semibold">${idx + 1}</td>
+            <td class="px-4 py-3">
+              <div class="font-bold text-vovinam-dark">${s.name}</div>
+              <div class="text-xs text-slate-500">${s.unit} • ${s.belt}</div>
+            </td>
+            <td class="px-4 py-3 text-right text-slate-600">${formatVND(BASE_TUITION)}</td>
+            <td class="px-4 py-3 text-right">
+              <input type="number" min="0" max="300000" step="10000" value="${discount}"
+                onchange="updateStudentDiscount('${s.id}', this.value)"
+                class="w-24 text-right px-2 py-1 rounded-lg border border-slate-300 text-xs font-semibold text-amber-700 focus:border-vovinam-primary outline-none" />
+            </td>
+            <td class="px-4 py-3 text-right font-extrabold text-vovinam-primary">${isExempt ? '0 ₫' : formatVND(payable)}</td>
+            <td class="px-4 py-3 text-center">
+              <span class="px-2 py-0.5 rounded-full text-xs font-bold ${abs.isDropped ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-600'}">${abs.rate}%</span>
+            </td>
+            <td class="px-4 py-3 text-center">
+              ${isExempt ? `<span class="px-2.5 py-1 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">Miễn thu (Nghỉ học)</span>` : `
+                <button onclick="toggleTuitionPaid('${monthStr}', '${s.id}')"
+                  class="px-3 py-1 rounded-full text-xs font-bold transition ${isPaid ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-rose-100 text-rose-700 hover:bg-rose-200'}">
+                  ${isPaid ? 'Đã thu' : 'Chưa thu'}
+                </button>`}
+            </td>
+            <td class="px-4 py-3 text-center">
+              <button onclick="openReceiptModal('${s.id}', '${monthStr}')"
+                class="px-2.5 py-1.5 rounded-lg bg-vovinam-primary/10 hover:bg-vovinam-primary hover:text-white text-vovinam-primary text-xs font-bold flex items-center justify-center gap-1 mx-auto transition">
+                <i data-lucide="receipt" class="w-3.5 h-3.5"></i> Phiếu thu
+              </button>
+            </td>
+          </tr>`;
+      }).join('');
+
+      document.getElementById('statTuitionCollected').textContent = formatVND(collected);
+      document.getElementById('statTuitionPaidCount').textContent = `${paidCount} môn sinh đã đóng`;
+      document.getElementById('statTuitionRemaining').textContent = formatVND(remaining);
+      document.getElementById('statTuitionUnpaidCount').textContent = `${unpaidCount} môn sinh chưa đóng`;
+      document.getElementById('statTuitionExemptCount').textContent = exemptCount;
+      lucide.createIcons();
+    }
+
+    function updateStudentDiscount(studentId, val) {
+      const s = appData.students.find(x => x.id === studentId);
+      if (!s) return;
+      s.discount = Math.min(BASE_TUITION, Math.max(0, Number(val) || 0));
+      saveData();
+      renderTuitionTable();
+      showToast(`Đã cập nhật miễn giảm cho ${s.name}!`, 'info');
+    }
+
+    function toggleTuitionPaid(monthStr, studentId) {
+      if (!appData.tuitionPaid[monthStr]) appData.tuitionPaid[monthStr] = {};
+      appData.tuitionPaid[monthStr][studentId] = !appData.tuitionPaid[monthStr][studentId];
+      saveData();
+      renderTuitionTable();
+    }
+
+    function notifyZaloGroup() {
+      const monthStr = document.getElementById('tuitionMonthInput').value || getCurrentMonthStr();
+      const unpaid = appData.students.filter(s => {
+        const abs = getAbsenceStats(s.id, monthStr);
+        return !(s.status === 'Nghỉ học' || abs.isDropped) && !appData.tuitionPaid[monthStr]?.[s.id];
+      });
+      let msg = `📢 THÔNG BÁO HỌC PHÍ VOVINAM THÁNG ${monthStr}\n`;
+      if (unpaid.length === 0) msg += `Tất cả môn sinh đã hoàn thành học phí tháng ${monthStr}. Xin cảm ơn!`;
+      else {
+        unpaid.forEach((s, i) => {
+          msg += `${i + 1}. ${s.name} (${s.unit}) - ${formatVND(Math.max(0, BASE_TUITION - (Number(s.discount) || 0)))}\n`;
+        });
+      }
+      const ta = document.createElement('textarea');
+      ta.value = msg; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+      showToast('Đã sao chép tin nhắn nhắc học phí! Đang mở nhóm Zalo...', 'success');
+      if (appData.zaloLink) window.open(appData.zaloLink, '_blank');
+    }
+
+    function openReceiptModal(studentId, monthStr) {
+      const s = appData.students.find(x => x.id === studentId);
+      if (!s) return;
+      const discount = Number(s.discount) || 0;
+      const payable = Math.max(0, BASE_TUITION - discount);
+      const abs = getAbsenceStats(s.id, monthStr);
+      const isExempt = s.status === 'Nghỉ học' || abs.isDropped;
+      const isPaid = Boolean(appData.tuitionPaid[monthStr]?.[s.id]);
+
+      document.getElementById('receiptDateText').textContent = `Ngày lập: ${new Date().toLocaleDateString('vi-VN')}`;
+      document.getElementById('receiptStudentInfo').innerHTML = `
+        <div><span class="text-slate-500">Họ tên:</span> <strong class="text-vovinam-dark">${s.name}</strong></div>
+        <div><span class="text-slate-500">Mã HS:</span> <strong>${s.id}</strong></div>
+        <div><span class="text-slate-500">CLB:</span> <strong>${s.unit}</strong></div>
+        <div><span class="text-slate-500">Cấp đai:</span> <strong>${s.belt}</strong></div>
+        <div><span class="text-slate-500">SĐT PH:</span> <strong>${s.parentPhone || '---'}</strong></div>
+        <div><span class="text-slate-500">Kỳ thu:</span> <strong>Tháng ${monthStr}</strong></div>
+      `;
+      document.getElementById('receiptDetailBody').innerHTML = `
+        <tr><td class="p-2.5">Học phí cơ bản tháng ${monthStr}</td><td class="p-2.5 text-right font-semibold">${formatVND(BASE_TUITION)}</td></tr>
+        <tr><td class="p-2.5">Miễn giảm hoàn cảnh khó khăn</td><td class="p-2.5 text-right text-amber-600 font-semibold">-${formatVND(discount)}</td></tr>
+        <tr class="bg-slate-50"><td class="p-2.5 font-bold">Số tiền phải đóng</td><td class="p-2.5 text-right font-extrabold text-vovinam-primary text-base">${isExempt ? '0 ₫ (Miễn thu)' : formatVND(payable)}</td></tr>
+        <tr><td class="p-2.5 font-bold">Trạng thái</td><td class="p-2.5 text-right font-bold ${isPaid ? 'text-emerald-600' : 'text-rose-600'}">${isExempt ? 'Miễn thu (Nghỉ học)' : (isPaid ? 'ĐÃ THU' : 'CHƯA THU')}</td></tr>
+      `;
+
+      const missing = Object.keys(appData.tuitionPaid).sort().filter(m => {
+        const mAbs = getAbsenceStats(s.id, m);
+        return !(s.status === 'Nghỉ học' || mAbs.isDropped) && !appData.tuitionPaid[m]?.[s.id];
+      });
+      const box = document.getElementById('receiptMissingMonthsBox');
+      if (missing.length === 0) {
+        box.className = 'p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800';
+        box.innerHTML = '✅ Học sinh đã hoàn thành đầy đủ học phí các tháng ghi nhận.';
+      } else {
+        box.className = 'p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800';
+        box.innerHTML = `<strong>⚠️ Các tháng đang còn thiếu (${missing.length} tháng):</strong> ${missing.join(', ')}`;
+      }
+      document.getElementById('receiptModal').classList.remove('hidden');
+      lucide.createIcons();
+    }
+    function closeReceiptModal() { document.getElementById('receiptModal').classList.add('hidden'); }
+
+    function exportTuitionToExcel() {
+      const monthStr = document.getElementById('tuitionMonthInput').value || getCurrentMonthStr();
+      const rows = appData.students.map((s, i) => {
+        const abs = getAbsenceStats(s.id, monthStr);
+        const isExempt = s.status === 'Nghỉ học' || abs.isDropped;
+        const discount = Number(s.discount) || 0;
+        const isPaid = Boolean(appData.tuitionPaid[monthStr]?.[s.id]);
+        return {
+          'STT': i + 1, 'Họ tên': s.name, 'CLB': s.unit, 'Học phí gốc': BASE_TUITION,
+          'Miễn giảm': discount, 'Phải đóng': isExempt ? 0 : Math.max(0, BASE_TUITION - discount),
+          'Tỷ lệ vắng': abs.rate + '%', 'Trạng thái': isExempt ? 'Miễn thu (Nghỉ học)' : (isPaid ? 'Đã thu' : 'Chưa thu')
+        };
+      });
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'HocPhi');
+      XLSX.writeFile(wb, `Hoc_Phi_Vovinam_${monthStr}.xlsx`);
+      showToast('Đã xuất Excel học phí!', 'success');
+    }
+
+    // ---------- CẤU HÌNH ADMIN ----------
+    function toggleSiteLock() {
+      if (currentUser?.role !== 'admin') return;
+      appData.siteLocked = !appData.siteLocked;
+      saveData();
+      updateLockButtonsUI();
+      showToast(appData.siteLocked ? 'Đã KHÓA trang Web đối với tài khoản Gmail!' : 'Đã MỞ KHÓA trang Web!', appData.siteLocked ? 'warning' : 'success');
+    }
+
+    function updateLockButtonsUI() {
+      const hBtn = document.getElementById('headerLockBtn');
+      const hTxt = document.getElementById('headerLockText');
+      const sBtn = document.getElementById('settingsLockBtn');
+      const sTxt = document.getElementById('settingsLockText');
+      if (appData.siteLocked) {
+        if (hBtn) hBtn.className = 'px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border bg-rose-600 border-rose-500 text-white hover:bg-rose-700';
+        if (hTxt) hTxt.textContent = 'Đang khóa';
+        if (sBtn) sBtn.className = 'mt-3 w-full py-2.5 rounded-xl font-bold text-sm transition flex items-center justify-center gap-2 border bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700';
+        if (sTxt) sTxt.textContent = 'Mở khóa trang Web ngay';
+      } else {
+        if (hBtn) hBtn.className = 'px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border bg-emerald-600/90 border-emerald-500 text-white hover:bg-emerald-700';
+        if (hTxt) hTxt.textContent = 'Đang mở';
+        if (sBtn) sBtn.className = 'mt-3 w-full py-2.5 rounded-xl font-bold text-sm transition flex items-center justify-center gap-2 border bg-rose-600 border-rose-700 text-white hover:bg-rose-700';
+        if (sTxt) sTxt.textContent = 'Khóa trang Web (Tạm dừng Gmail)';
+      }
+    }
+
+    function handleLogoUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        appData.logoBase64 = evt.target.result;
+        saveData(); applyLogoToUI();
+        showToast('Đã cập nhật Logo hệ thống!', 'success');
+      };
+      reader.readAsDataURL(file);
+    }
+    function resetLogo() { appData.logoBase64 = ''; saveData(); applyLogoToUI(); showToast('Đã khôi phục Logo mặc định.', 'info'); }
+    function saveZaloLink() { appData.zaloLink = document.getElementById('zaloLinkInput').value.trim(); saveData(); showToast('Đã lưu link nhóm Zalo!', 'success'); }
+
+    // ---------- QUẢN LÝ NHIỀU TÀI KHOẢN ADMIN ----------
+    function renderAdminAccountsTable() {
+      const tbody = document.getElementById('adminAccountsTableBody');
+      if (!tbody) return;
+      tbody.innerHTML = appData.adminAccounts.map((a, idx) => {
+        const isCurrent = currentUser?.role === 'admin' && currentUser?.username === a.username;
+        return `
+        <tr class="hover:bg-slate-50">
+          <td class="px-3 py-2.5">
+            <div class="font-bold text-vovinam-dark text-xs sm:text-sm">${a.username}</div>
+            ${isCurrent ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-semibold">Đang dùng</span>' : ''}
+          </td>
+          <td class="px-3 py-2.5">
+            <div class="text-xs font-semibold text-slate-700">${a.displayName}</div>
+            <div class="font-mono text-[11px] text-slate-500">MK: ${a.password}</div>
+          </td>
+          <td class="px-3 py-2.5 text-center">
+            <div class="flex items-center justify-center gap-1">
+              <button onclick="openEditAdminModal(${idx})" class="p-1.5 rounded-lg bg-slate-100 hover:bg-vovinam-primary hover:text-white text-slate-600 transition" title="Sửa">
+                <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+              </button>
+              <button onclick="deleteAdminAccount(${idx})" class="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-600 transition" title="Xóa">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </td>
+        </tr>`;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    function addAdminAccount(e) {
+      e.preventDefault();
+      const username = document.getElementById('newAdminUserInput').value.trim().toLowerCase();
+      const displayName = document.getElementById('newAdminNameInput').value.trim();
+      const password = document.getElementById('newAdminPassInput').value.trim();
+      if (appData.adminAccounts.some(a => a.username.toLowerCase() === username)) {
+        return showToast('Tên đăng nhập Admin này đã tồn tại!', 'warning');
+      }
+      appData.adminAccounts.push({ username, displayName, password });
+      saveData();
+      renderAdminAccountsTable();
+      document.getElementById('newAdminUserInput').value = '';
+      document.getElementById('newAdminNameInput').value = '';
+      document.getElementById('newAdminPassInput').value = '';
+      showToast(`Đã thêm tài khoản Admin: ${username}!`, 'success');
+    }
+
+    function openEditAdminModal(idx) {
+      const a = appData.adminAccounts[idx];
+      if (!a) return;
+      document.getElementById('editAdminIndex').value = idx;
+      document.getElementById('editAdminUsername').value = a.username;
+      document.getElementById('editAdminDisplayName').value = a.displayName;
+      document.getElementById('editAdminPassword').value = a.password;
+      document.getElementById('editAdminModal').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeEditAdminModal() {
+      document.getElementById('editAdminModal').classList.add('hidden');
+    }
+
+    function saveEditAdmin(e) {
+      e.preventDefault();
+      const idx = Number(document.getElementById('editAdminIndex').value);
+      const a = appData.adminAccounts[idx];
+      if (!a) return;
+      a.displayName = document.getElementById('editAdminDisplayName').value.trim();
+      a.password = document.getElementById('editAdminPassword').value.trim();
+      if (currentUser?.role === 'admin' && currentUser?.username === a.username) {
+        currentUser.displayName = a.displayName;
+        document.getElementById('currentUserName').textContent = a.displayName;
+      }
+      saveData();
+      renderAdminAccountsTable();
+      closeEditAdminModal();
+      showToast(`Đã cập nhật tài khoản Admin: ${a.username}!`, 'success');
+    }
+
+    function deleteAdminAccount(idx) {
+      if (appData.adminAccounts.length <= 1) {
+        return showToast('Không thể xóa tài khoản Admin cuối cùng!', 'warning');
+      }
+      const target = appData.adminAccounts[idx];
+      if (!target) return;
+      if (currentUser?.role === 'admin' && currentUser?.username === target.username) {
+        return showToast('Không thể xóa tài khoản Admin đang đăng nhập!', 'warning');
+      }
+      appData.adminAccounts.splice(idx, 1);
+      saveData();
+      renderAdminAccountsTable();
+      showToast(`Đã xóa tài khoản Admin: ${target.username}.`, 'info');
+    }
+
+    // ---------- QUẢN LÝ GMAIL PHÂN QUYỀN ----------
+    function renderGmailUsersTable() {
+      const tbody = document.getElementById('gmailUsersTableBody');
+      if (!tbody) return;
+      if (appData.gmailUsers.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="3" class="text-center py-4 text-slate-400 text-xs">Chưa có Gmail nào.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = appData.gmailUsers.map((u, idx) => {
+        const p = u.permissions || { students: false, tuition: false };
+        return `
+        <tr class="hover:bg-slate-50">
+          <td class="px-3 py-2.5">
+            <div class="font-semibold text-vovinam-dark text-xs sm:text-sm">${u.email}</div>
+            <div class="font-mono text-[11px] text-slate-500">MK: ${u.password}</div>
+          </td>
+          <td class="px-3 py-2.5">
+            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-center gap-2 text-xs">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input type="checkbox" ${p.students ? 'checked' : ''} onchange="toggleGmailPerm(${idx}, 'students', this.checked)" class="rounded text-vovinam-primary focus:ring-vovinam-primary" />
+                <span>Học sinh</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input type="checkbox" ${p.tuition ? 'checked' : ''} onchange="toggleGmailPerm(${idx}, 'tuition', this.checked)" class="rounded text-vovinam-primary focus:ring-vovinam-primary" />
+                <span>Học phí</span>
+              </label>
+            </div>
+          </td>
+          <td class="px-3 py-2.5 text-center">
+            <button onclick="deleteGmailUser(${idx})" class="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white transition">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </td>
+        </tr>`;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    function toggleGmailPerm(idx, key, checked) {
+      const u = appData.gmailUsers[idx];
+      if (!u) return;
+      if (!u.permissions) u.permissions = { students: false, tuition: false };
+      u.permissions[key] = checked;
+      saveData();
+      showToast(`Đã cập nhật quyền cho ${u.email}!`, 'info');
+    }
+
+    function addGmailUser(e) {
+      e.preventDefault();
+      const email = document.getElementById('newGmailInput').value.trim().toLowerCase();
+      const password = document.getElementById('newGmailPassInput').value.trim();
+      if (appData.gmailUsers.some(u => u.email.toLowerCase() === email)) return showToast('Gmail này đã tồn tại!', 'warning');
+      appData.gmailUsers.push({ email, password, permissions: { students: false, tuition: false } });
+      saveData(); renderGmailUsersTable();
+      document.getElementById('newGmailInput').value = '';
+      document.getElementById('newGmailPassInput').value = '';
+      showToast(`Đã cấp quyền (chỉ Điểm danh) cho ${email}!`, 'success');
+    }
+
+    function deleteGmailUser(idx) {
+      appData.gmailUsers.splice(idx, 1);
+      saveData(); renderGmailUsersTable();
+      showToast('Đã xóa Gmail cấp quyền.', 'info');
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      applyLogoToUI();
+      lucide.createIcons();
+    });
   </script>
 </body>
 </html>

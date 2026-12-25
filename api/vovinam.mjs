@@ -112,30 +112,38 @@ export async function handle(req){
         return await snapshot(c,a);
       });return json(200,result);
     }
-    // A dedicated action, rather than allowing deletions through bulk save/import.
-    // Only unused profiles may be deleted; historical attendance and fee rows are preserved.
-    if(action==='student_delete'){
+    // Explicit admin-only deletion, with one locked revision for all selected IDs.
+    // No profile with attendance or tuition history can be deleted.
+    if(action==='student_delete'||action==='students_delete'){
       requireRole(actor,'admin');
+      const bulk=action==='students_delete';
+      const ids=bulk?b.studentIds:[b.studentId];
+      if(!Array.isArray(ids)||!ids.length||ids.length>10000||ids.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(id))||new Set(ids).size!==ids.length)fail(400,'Danh sách mã hồ sơ cần xóa không hợp lệ.');
+      const targets=new Set(ids);
       const response=await transaction(async c=>{
         const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change)fail(403,'Hãy đổi mật khẩu.');
         const old=await findState(c,true);
         if(!old||b.revision!==old.revision)fail(409,'Dữ liệu đã thay đổi trên thiết bị khác. Tải lại trước khi xóa.');
-        const st=old.data.students.find(s=>s.id===b.studentId);
-        if(!st)fail(404,'Không tìm thấy môn sinh.');
-        const hasAttendance=Object.values(old.data.attendance||{}).some(rows=>Object.values(rows[st.id]||{}).some(Boolean));
-        const hasTuition=Object.values(old.data.tuition||{}).some(rows=>Object.hasOwn(rows,st.id));
-        if(hasAttendance||hasTuition)fail(409,'Môn sinh đã có lịch sử điểm danh hoặc học phí nên không thể xóa. Hãy chuyển sang Nghỉ học để bảo toàn lịch sử.');
+        const selected=old.data.students.filter(s=>targets.has(s.id));
+        if(selected.length!==ids.length)fail(404,'Không tìm thấy một hoặc nhiều môn sinh.');
+        const protectedIds=new Set();
+        for(const rows of Object.values(old.data.attendance||{}))
+          for(const [id,days] of Object.entries(rows||{}))
+            if(targets.has(id)&&Object.values(days||{}).some(Boolean))protectedIds.add(id);
+        for(const rows of Object.values(old.data.tuition||{}))
+          for(const id of Object.keys(rows||{}))
+            if(targets.has(id))protectedIds.add(id);
+        if(protectedIds.size)fail(409,'Có môn sinh đã có lịch sử điểm danh hoặc học phí nên chưa xóa hồ sơ nào. Hãy chuyển sang Nghỉ học để bảo toàn lịch sử.');
         const data=structuredClone(old.data);
-        data.students=data.students.filter(s=>s.id!==st.id);
-        // Empty attendance placeholders can be removed without erasing history.
-        for(const rows of Object.values(data.attendance||{}))delete rows[st.id];
-        // Keep the account row for existing audit references, but block all access.
-        await c.query("update vovinam.accounts set active=false where role='student' and student_id=$1",[st.id]);
-        await c.query("delete from vovinam.sessions where account_id in (select id from vovinam.accounts where role='student' and student_id=$1)",[st.id]);
+        data.students=data.students.filter(s=>!targets.has(s.id));
+        // Remove only empty attendance placeholders; retain audit-referenced accounts.
+        for(const rows of Object.values(data.attendance||{}))for(const id of ids)delete rows[id];
+        await c.query("update vovinam.accounts set active=false where role='student' and student_id=any($1::text[])",[ids]);
+        await c.query("delete from vovinam.sessions where account_id in (select id from vovinam.accounts where role='student' and student_id=any($1::text[]))",[ids]);
         const result=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
         if(count(result)!==1)fail(409,'Dữ liệu đã thay đổi.');
-        await audit(c,a,'student_deleted:'+st.id,result.rows[0].revision);
-        return snapshot(c,a);
+        await c.query("insert into vovinam.audit_log(actor_id,event,revision) select $1,'student_deleted:'||target_id,$3 from unnest($2::text[]) as t(target_id)",[a.id,ids,result.rows[0].revision]);
+        return {...await snapshot(c,a),deletedCount:ids.length};
       });return json(200,response);
     }
     if(action==='account_create'||action==='student_password'){
@@ -150,7 +158,7 @@ export async function handle(req){
           else await c.query('insert into vovinam.accounts(id,login,display_name,role,student_id,password_hash,must_change) values($1,$2,$3,\'student\',$4,$5,true)',[randomUUID(),'student:'+st.id,st.name,st.id,hash]);
           await audit(c,a,'student_password_updated',state.revision);
         }else{
-          const role=roleOf(b.role);if(role==='student')fail(400,'Cấp tài khoản học sinh qua hồ sơ môn sinh.');
+          const role=roleOf(b.role);if(role==='student')fail(400,'Cấp tài khoản môn sinh qua hồ sơ môn sinh.');
           const username=loginName(b.username),name=cleanName(b.name||username);
           const clubs=role==='coach'?b.clubs:[];
           if(!Array.isArray(clubs)||clubs.length>30||role==='coach'&&(!clubs.length||clubs.some(v=>typeof v!=='string'||!state.data.students.some(s=>s.clb===v))))fail(400,'CLB không hợp lệ.');
@@ -166,7 +174,7 @@ export async function handle(req){
       const response=await transaction(async c=>{
         const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change)fail(403,'Hãy đổi mật khẩu.');
         await findState(c,true);
-        if(role==='student')fail(400,'Quản lý tài khoản học sinh trong hồ sơ.');
+        if(role==='student')fail(400,'Quản lý tài khoản môn sinh trong hồ sơ.');
         const target=(await c.query('select * from vovinam.accounts where role=$1 and login=$2 for update',[role,username])).rows[0];
         if(!target)fail(404,'Tài khoản không tồn tại.');
         if(target.id===a.id)fail(400,'Không được vô hiệu hóa hoặc đặt lại tài khoản đang dùng.');

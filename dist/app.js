@@ -450,7 +450,7 @@ const THEME_KEY='vvn_theme_v6';
         if (clbFilter !== 'all' && (s.clb || '').trim() !== clbFilter) return false;
         if (statusFilter !== 'all' && s.status !== statusFilter) return false;
         if (!q) return true;
-        return normalizeVN(`${esc(s.name)} ${esc(s.studentCode)} ${esc(s.phone)} ${esc(s.cccd || '')} ${esc(s.address || '')} ${esc(s.clb)} ${esc(s.belt)}`).includes(q);
+        return normalizeVN(`${esc(s.name)} ${esc(s.studentCode)} ${esc(s.phone)} ${esc(s.personalPhone || '')} ${esc(s.cccd || '')} ${esc(s.address || '')} ${esc(s.clb)} ${esc(s.belt)}`).includes(q);
       });
 
       document.getElementById('studentsTableBody').innerHTML = list.map((s, idx) => {
@@ -459,11 +459,11 @@ const THEME_KEY='vvn_theme_v6';
           <td class="px-4 py-3.5 text-xs font-bold text-slate-500 text-center">${idx + 1}</td>
           <td class="px-4 py-3.5">
             <div class="font-bold text-slate-800 dark:text-vvnYellow">${esc(s.name)}</div>
-            <div class="text-[11px] text-slate-500 mt-0.5">NS: ${esc(s.dob || '---')} • Mã: ${esc(s.studentCode || '---')}</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">NS: ${esc(s.dob || s.birthYear || '---')} • Mã: ${esc(s.studentCode || '---')}</div>
           </td>
           <td class="px-4 py-3.5 text-[11px] space-y-0.5 text-slate-600 dark:text-slate-300">
             <div><span class="text-slate-400">CCCD:</span> ${esc(s.cccd || '---')}</div>
-            <div><span class="text-slate-400">PH:</span> <strong class="text-slate-800 dark:text-slate-100">${esc(s.phone || '---')}</strong></div>${getZaloUrl(s.zaloPhone)? `<a href="${esc(getZaloUrl(s.zaloPhone))}" target="_blank" rel="noopener noreferrer" class="text-sky-700 font-bold">Mở Zalo</a>`: ''}
+            <div><span class="text-slate-400">PH:</span> <strong class="text-slate-800 dark:text-slate-100">${esc(s.phone || '---')}</strong></div>${s.personalPhone? `<div><span class="text-slate-400">CN:</span> ${esc(s.personalPhone)}</div>`: ''}${getZaloUrl(s.zaloPhone)? `<a href="${esc(getZaloUrl(s.zaloPhone))}" target="_blank" rel="noopener noreferrer" class="text-sky-700 font-bold">Mở Zalo</a>`: ''}
             <div class="flex items-center gap-1 text-slate-500">
               <i data-lucide="map-pin" class="w-3 h-3 shrink-0 text-slate-400"></i>
               <span class="truncate max-w-[200px]">Địa chỉ: <em>${esc(s.address || 'Chưa cập nhật')}</em></span>
@@ -506,35 +506,201 @@ const THEME_KEY='vvn_theme_v6';
       if (window.lucide) lucide.createIcons();
     }
 
+    // Read ordinary .xlsx files in the browser, without external CDN scripts.
+    // Limit ZIP records and decompressed XML, and never evaluate cell formulas.
+    async function readStudentXlsx(file) {
+      const bytes=new Uint8Array(await file.arrayBuffer()), view=new DataView(bytes.buffer);
+      const u16=p=>view.getUint16(p,true),u32=p=>view.getUint32(p,true);
+      const decoder=new TextDecoder('utf-8',{fatal:true});
+      const invalid=()=>{throw Error('File Excel không hợp lệ hoặc không được hỗ trợ. Hãy lưu lại dạng .xlsx.');};
+      let end=-1;
+      for(let p=bytes.length-22;p>=Math.max(0,bytes.length-65557);p--){
+        if(u32(p)===0x06054b50&&p+22+u16(p+20)===bytes.length){end=p;break;}
+      }
+      if(end<0||u16(end+4)||u16(end+6)||u16(end+8)!==u16(end+10))invalid();
+      const count=u16(end+10),start=u32(end+16),size=u32(end+12);
+      if(count>512||start+size>end)invalid();
+      const entries=new Map();let p=start,total=0;
+      for(let i=0;i<count;i++){
+        if(p+46>start+size||u32(p)!==0x02014b50)invalid();
+        const flags=u16(p+8),method=u16(p+10),compressed=u32(p+20),length=u32(p+24),nl=u16(p+28),xl=u16(p+30),cl=u16(p+32),offset=u32(p+42);
+        if(p+46+nl+xl+cl>start+size||flags&1||length>24*1024*1024||(total+=length)>48*1024*1024)invalid();
+        const name=decoder.decode(bytes.subarray(p+46,p+46+nl));if(entries.has(name))invalid();
+        entries.set(name,{method,compressed,length,offset});p+=46+nl+xl+cl;
+      }
+      async function xml(path,optional=false){
+        const e=entries.get(path);if(!e){if(optional)return null;invalid();}
+        const {method,compressed,length,offset}=e;
+        if(offset+30>start||u32(offset)!==0x04034b50)invalid();
+        const pos=offset+30+u16(offset+26)+u16(offset+28);
+        if(pos+compressed>start||![0,8].includes(method))invalid();
+        let data=bytes.subarray(pos,pos+compressed);
+        if(method===8){
+          if(typeof DecompressionStream!=='function')throw Error('Trình duyệt chưa hỗ trợ Excel. Hãy dùng Safari/Chrome mới hoặc nhập CSV.');
+          let stream;try{stream=new DecompressionStream('deflate-raw');}catch{throw Error('Trình duyệt chưa hỗ trợ Excel. Hãy dùng Safari/Chrome mới hoặc nhập CSV.');}
+          const reader=new Blob([data]).stream().pipeThrough(stream).getReader();
+          const result=new Uint8Array(length);let n=0;
+          try{while(true){const {done,value}=await reader.read();if(done)break;if(n+value.length>length){await reader.cancel();invalid();}result.set(value,n);n+=value.length;}} finally{reader.releaseLock();}
+          if(n!==length)invalid();data=result;
+        }else if(data.length!==length)invalid();
+        const content=decoder.decode(data);if(/<!DOCTYPE|<!ENTITY/i.test(content))invalid();
+        const doc=new DOMParser().parseFromString(content,'application/xml');
+        if(doc.getElementsByTagName('parsererror').length)invalid();
+        return doc;
+      }
+      const all=(root,tag)=>Array.from(root.getElementsByTagNameNS('*',tag));
+      const wb=await xml('xl/workbook.xml'),rels=await xml('xl/_rels/workbook.xml.rels');
+      const sheets=all(wb,'sheet'),chosen=sheets.find(s=>normalizeVN(s.getAttribute('name'))==='mon sinh')||sheets[0];
+      if(!chosen)invalid();
+      const relId=chosen.getAttribute('r:id')||chosen.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
+      const rel=all(rels,'Relationship').find(r=>r.getAttribute('Id')===relId&&r.getAttribute('Type')?.endsWith('/worksheet')&&r.getAttribute('TargetMode')!=='External');
+      if(!rel)invalid();
+      function pathFor(target){const path=target.startsWith('/')?target.slice(1):'xl/'+target; if(!/^xl\/[A-Za-z0-9_./-]+\.xml$/.test(path)||path.split('/').includes('..'))invalid();return path;}
+      const stringsRel=all(rels,'Relationship').find(r=>r.getAttribute('Type')?.endsWith('/sharedStrings')&&r.getAttribute('TargetMode')!=='External');
+      const stringsDoc=await xml(stringsRel?pathFor(stringsRel.getAttribute('Target')):'xl/sharedStrings.xml',true);
+      const stringText=el=>all(el,'t').filter(t=>t.parentNode?.localName!=='rPh').map(t=>t.textContent).join('');
+      const strings=stringsDoc?all(stringsDoc,'si').map(stringText):[];
+      const sheet=await xml(pathFor(rel.getAttribute('Target'))),date1904=['1','true'].includes(all(wb,'workbookPr')[0]?.getAttribute('date1904'));
+      const rows=[];let last=0;
+      for(const row of all(sheet,'row')){
+        const rowNo=Number(row.getAttribute('r')||last+1);if(!Number.isInteger(rowNo)||rowNo<=last||rowNo>10001)throw Error('Chỉ hỗ trợ tối đa 10.000 dòng dữ liệu.');last=rowNo;
+        const cells=[];let next=0;
+        for(const c of all(row,'c')){
+          const addr=c.getAttribute('r'),match=addr?.match(/^([A-Z]+)(\d+)$/);
+          if(addr&&!match)invalid();
+          const col=match?[...match[1]].reduce((n,x)=>n*26+x.charCodeAt(0)-64,0)-1:next;
+          if(col<next||col>255)invalid();next=col+1;
+          const type=c.getAttribute('t'),v=all(c,'v')[0]?.textContent??'';
+          let value='';
+          if(all(c,'f').length||type==='e')value={bad:true};
+          else if(type==='s'){if(!/^\d+$/.test(v)||+v>=strings.length)invalid();value=strings[+v];}
+          else if(type==='inlineStr')value=stringText(c);
+          else if(type==='str'||type==='d')value=v;
+          else if(type==='b')value={bad:true};
+          else if(v!==''){value=Number(v);if(!Number.isFinite(value))value={bad:true};}
+          cells[col]=value;
+        }
+        if(cells.some(v=>v!==''&&v!=null))rows.push({rowNo,cells});
+      }
+      return {rows,date1904};
+    }
+
+    const STUDENT_HEADERS=['Mã số','Họ tên','Ngày sinh','Số CCCD','Địa chỉ liên hệ','SĐT Phụ huynh','SĐT Cá nhân','Đơn vị','Cấp đai','Khóa thi','Ngày cấp','Trạng thái','Học phí gốc','Miễn giảm','Giới tính','Zalo'];
+    function studentImportKey(value){
+      return normalizeVN(value).replace(/[^a-z0-9]/g,'');
+    }
+    function studentImportDate(value,yearOnly=false,date1904=false){
+      if(value==null||value==='')return '';
+      let s=String(value).trim(),y,m,d;
+      if(yearOnly&&/^(19|20)\d{2}$/.test(s)){
+        if(+s>+dateVN().slice(0,4))throw Error('năm sinh không hợp lệ');
+        return s;
+      }
+      if(typeof value==='number'){
+        if(!Number.isInteger(value)||value<0||value>100000||(!date1904&&value<=60))throw Error('ngày Excel không hợp lệ');
+        const t=new Date(Date.UTC(date1904?1904:1899,date1904?0:11,date1904?1:30)+value*86400000);
+        s=t.toISOString().slice(0,10);
+      }
+      let match=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:T00:00:00(?:\.000)?Z?)?$/);
+      if(match){[,y,m,d]=match;}
+      else if((match=s.match(/^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2}|\d{4})$/))){[,d,m,y]=match;if(y.length===2)y=String(+y<30?2000+ +y:1900+ +y);}
+      else throw Error('ngày không đúng định dạng (dd/mm/yyyy)');
+      s=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0');
+      const t=new Date(s+'T00:00:00Z');
+      if(!/^(19|20)\d{2}-\d{2}-\d{2}$/.test(s)||isNaN(+t)||t.toISOString().slice(0,10)!==s||s>dateVN())throw Error('ngày không hợp lệ hoặc ở tương lai');
+      return s;
+    }
+    function prepareStudentImport(rows,date1904=false,existing=appData.students){
+      if(rows.length>10001)throw Error('Chỉ hỗ trợ tối đa 10.000 dòng dữ liệu.');
+      if(!rows.length||rows[0].rowNo!==1)throw Error('Tiêu đề phải ở dòng 1 trong sheet Môn sinh.');
+      const aliases=[
+        ['maso','mahs','mamonsinh'],['hoten'],['ngaysinh','namsinh'],['socccd','cccd'],['diachilienhe','diachi'],
+        ['sdtphuhuynh','sdt','sdtlienhe'],['sdtcanhan','sdtmonsinh'],['donvi','clb'],['capdai'],['khoathi'],['ngaycap','ngaycapdai'],['trangthai'],['hocphigoc','hocphi'],['miengiam'],['gioitinh'],['zalo','sdtzalo','sdtzalolinkzalo']
+      ];
+      const header=rows[0].cells.map(studentImportKey),cols=aliases.map(a=>header.findIndex(h=>a.includes(h)));
+      if(cols[0]<0||cols[1]<0)throw Error('Thiếu cột Mã số hoặc Họ tên. Hãy dùng file mẫu.');
+      for(const a of aliases)if(header.filter(h=>a.includes(h)).length>1)throw Error('Có cột tiêu đề trùng nhau. Hãy dùng file mẫu.');
+      const codes=new Set(existing.map(s=>normalizeVN(s.studentCode))),added=[],errors=[];
+      const clean=(v,max,label)=>{
+        if(v&&typeof v==='object')throw Error(label+' không được chứa công thức hoặc lỗi Excel');
+        let s=String(v??'').trim();if(s.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(s))throw Error(label+' không hợp lệ');
+        return s;
+      };
+      const fee=(v,fallback,label)=>{
+        let s=clean(v,25,label);if(!s)return fallback;
+        if(/^\d{1,3}([., ]\d{3})+$/.test(s))s=s.replace(/[., ]/g,'');
+        if(!/^\d+$/.test(s)||!Number.isSafeInteger(+s)||+s>1e9)throw Error(label+' phải là số tiền nguyên không âm');
+        return +s;
+      };
+      for(const {rowNo,cells} of rows.slice(1)){
+        if(!cells.some(x=>x!==''&&x!=null))continue;
+        try{
+          const v=i=>cols[i]<0?'':cells[cols[i]]??'';
+          const read=(i,max)=>clean(v(i),max,STUDENT_HEADERS[i]);
+          const studentCode=read(0,80),name=read(1,160),key=normalizeVN(studentCode);
+          if(!/^[A-Za-z0-9@._+-]{1,80}$/.test(studentCode)||!name)throw Error('thiếu hoặc sai Mã số / Họ tên');
+          if(codes.has(key))throw Error('trùng mã môn sinh');
+          const birth=studentImportDate(v(2),true,date1904),beltDate=studentImportDate(v(10),false,date1904);
+          const baseFee=fee(v(12),300000,'Học phí gốc'),discount=fee(v(13),0,'Miễn giảm');
+          if(discount>baseFee)throw Error('miễn giảm vượt học phí gốc');
+          const rawStatus=read(11,30),status=rawStatus?['Đang học','Nghỉ học'].find(s=>normalizeVN(s)===normalizeVN(rawStatus)):'Đang học';
+          if(!status)throw Error('trạng thái phải là Đang học hoặc Nghỉ học');
+          const phone=read(5,30),personalPhone=read(6,30),zaloPhone=read(15,200);
+          const st={id:crypto.randomUUID(),studentCode,name,dob:birth.length===4?'':birth,birthYear:birth.length===4?birth:'',cccd:read(3,30),address:read(4,500),phone,personalPhone,clb:read(7,150)||'Chưa phân CLB',belt:read(8,80)||'Lam đai',examBatch:read(9,120),beltDate,status,baseFee,discount,gender:read(14,30),zaloPhone};
+          if(existing.length+added.length>=10000)throw Error('vượt giới hạn 10.000 môn sinh');
+          codes.add(key);added.push(st);
+        }catch(err){errors.push('Dòng '+rowNo+': '+err.message);}
+      }
+      return {added,errors};
+    }
+
     function downloadStudentSampleCSV() {
       if(!guard('admin'))return;
-      downloadCSV('mau-nhap-mon-sinh-vovinam.csv',[['MaHS','HoTen','NgaySinh','GioiTinh','CCCD','SDT','DiaChi','CLB','CapDai','HocPhi','TrangThai','MienGiam','Zalo','KhoaThi','NgayCapDai']]);
+      const a=document.createElement('a');a.href='/mau-nhap-mon-sinh-vovinam.xlsx';a.download='mau-nhap-mon-sinh-vovinam.xlsx';a.click();
     }
 
     async function importStudentsCSV(e) {
       if(!guard('admin'))return;
       const file=e.target.files?.[0];if(!file)return;
-      try {
+      try{
         if(file.size>2*1024*1024)throw Error('File vượt quá 2 MB.');
-        const [header,...rows]=parseCSV(await file.text());
-        if(!header||normalizeVN(header[0])!=='mahs'||normalizeVN(header[1])!=='hoten')throw Error('Dùng đúng file mẫu CSV của hệ thống.');
-        const codes=new Set(appData.students.map(s=>normalizeVN(s.studentCode)));let added=[],errors=[];
-        rows.forEach((r,i)=>{
-          const [code,name,dob,gender,cccd,phone,address,clb,belt,baseFee,status,discount,zaloPhone,examBatch,beltDate]=r.map(x=>x.trim());
-          if(!code||!name||codes.has(normalizeVN(code))||!Number.isFinite(Number(baseFee))||Number(baseFee)<0||money(discount)>money(baseFee)||!['Đang học','Nghỉ học'].includes(status)){errors.push(i+2);return;}
-          codes.add(normalizeVN(code));added.push({id:crypto.randomUUID(),studentCode:code,name,dob,gender,cccd,phone,address,clb:clb||'Chưa phân CLB',belt:belt||'Lam đai',baseFee:money(baseFee,300000),status,discount:money(discount),zaloPhone:zaloPhone||phone,examBatch:examBatch||'',beltDate:beltDate||''});
-        });
-        if(!added.length)throw Error('Không có dòng hợp lệ. Dòng lỗi/trùng: '+errors.slice(0,12).join(', '));
-        if(!confirm('Nhập '+added.length+' môn sinh hợp lệ; bỏ qua '+errors.length+' dòng lỗi/trùng?'))return;
+        let input;
+        if(/\.xlsx$/i.test(file.name))input=await readStudentXlsx(file);
+        else if(/\.csv$/i.test(file.name))input={rows:parseCSV(await file.text()).map((cells,i)=>({rowNo:i+1,cells})),date1904:false};
+        else throw Error('Chọn file .xlsx hoặc .csv (không hỗ trợ .xls cũ).');
+        const {added,errors}=prepareStudentImport(input.rows,input.date1904);
+        const details=errors.slice(0,12).join('\n')+(errors.length>12?'\n… và '+(errors.length-12)+' dòng lỗi nữa.':'');
+        if(!added.length)throw Error('Không có dòng hợp lệ. '+(details||'File chưa có dữ liệu.'));
+        if(!confirm('Nhập '+added.length+' môn sinh hợp lệ? '+(errors.length?'Bỏ qua '+errors.length+' dòng lỗi/trùng:\n'+details+'\n':'')+'Hệ thống chỉ thêm mới, không ghi đè hồ sơ đang có.'))return;
+        if(!allowed('admin')||busy)throw Error('Phiên làm việc đã thay đổi hoặc đang bận. Hãy thử lại.');
         appData.students.push(...added);if(!await saveAppData())return;renderStudents();showToast('Đã nhập '+added.length+' môn sinh; bỏ qua '+errors.length+' dòng.');
       }catch(err){showToast(err.message,'error');}finally{e.target.value='';}
     }
 
     function exportStudentsCSV() {
       if(!guard('admin'))return;
-      const h=['MaHS','HoTen','NgaySinh','GioiTinh','CCCD','SDT','DiaChi','CLB','CapDai','HocPhi','TrangThai','MienGiam','Zalo','KhoaThi','NgayCapDai'];
-      const r=appData.students.map(s=>[s.studentCode,s.name,s.dob,s.gender,s.cccd,s.phone,s.address,s.clb,s.belt,s.baseFee,s.status,s.discount,s.zaloPhone,s.examBatch,s.beltDate]);
-      downloadCSV('danh-sach-mon-sinh-'+getCurrentMonth()+'.csv',[h,...r]);showToast('Đã xuất file CSV.');
+      const r=appData.students.map(s=>[s.studentCode,s.name,s.dob||s.birthYear,s.cccd,s.address,s.phone,s.personalPhone,s.clb,s.belt,s.examBatch,s.beltDate,s.status,s.baseFee,s.discount,s.gender,s.zaloPhone]);
+      downloadCSV('danh-sach-mon-sinh-'+getCurrentMonth()+'.csv',[STUDENT_HEADERS,...r]);showToast('Đã xuất file CSV.');
+    }
+
+    function configureStudentExcelUI(){
+      const setLabel=(el,label)=>{if(!el)return;const text=[...el.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());if(text)text.textContent=' '+label+' ';};
+      setLabel(document.querySelector('button[onclick="downloadStudentSampleCSV()"]'),'File mẫu Excel');
+      const upload=document.querySelector('input[onchange="importStudentsCSV(event)"]');
+      if(upload){upload.accept='.xlsx,.csv';setLabel(upload.parentElement,'Nhập Excel / CSV');}
+      const addField=(after,id,label,type,placeholder)=>{
+        if(document.getElementById(id))return;
+        const original=document.getElementById(after);if(!original)return;
+        const container=document.createElement('div'),caption=document.createElement('label'),input=document.createElement('input');
+        caption.htmlFor=id;caption.className='block text-xs font-bold mb-1';caption.textContent=label;
+        input.id=id;input.type=type;input.placeholder=placeholder;input.className=original.className;input.maxLength=type==='tel'?30:4;
+        if(id==='stuBirthYear'){input.inputMode='numeric';input.pattern='[0-9]{4}';}
+        container.append(caption,input);original.parentElement.after(container);
+      };
+      const phone=document.getElementById('stuPhone');if(phone){const label=phone.parentElement.querySelector('label');if(label)label.textContent='SĐT phụ huynh';}
+      addField('stuPhone','stuPersonalPhone','SĐT cá nhân','tel','Không bắt buộc');
+      addField('stuDob','stuBirthYear','Năm sinh (nếu chưa biết ngày)','text','VD: 2013');
+      const gender=document.getElementById('stuGender');if(gender&&!Array.from(gender.options).some(o=>o.value===''))gender.add(new Option('Chưa xác định',''),0);
     }
 
     function openStudentModal(stuId = '') {
@@ -545,8 +711,10 @@ const THEME_KEY='vvn_theme_v6';
       document.getElementById('stuCode').value = s?.studentCode || nextCode();
       document.getElementById('stuName').value = s?.name || '';
       document.getElementById('stuDob').value = s?.dob || '';
-      document.getElementById('stuGender').value = s?.gender || 'Nam';
+      document.getElementById('stuBirthYear').value = s?.birthYear || '';
+      document.getElementById('stuGender').value = s ? (s.gender || '') : 'Nam';
       document.getElementById('stuPhone').value = s?.phone || '';
+      document.getElementById('stuPersonalPhone').value = s?.personalPhone || '';
       document.getElementById('stuCccd').value = s?.cccd || '';
       document.getElementById('stuZaloPhone').value = s?.zaloPhone || '';
       document.getElementById('stuClb').value = s?.clb || appData.students[0]?.clb || 'Chưa phân CLB';
@@ -592,8 +760,10 @@ const THEME_KEY='vvn_theme_v6';
         studentCode: document.getElementById('stuCode').value.trim(),
         name: document.getElementById('stuName').value.trim(),
         dob: document.getElementById('stuDob').value,
+        birthYear: document.getElementById('stuDob').value ? '' : document.getElementById('stuBirthYear').value.trim(),
         gender: document.getElementById('stuGender').value,
         phone: document.getElementById('stuPhone').value.trim(),
+        personalPhone: document.getElementById('stuPersonalPhone').value.trim(),
         cccd: document.getElementById('stuCccd').value.trim(),
         zaloPhone: document.getElementById('stuZaloPhone').value.trim(),
         clb: document.getElementById('stuClb').value.trim() || 'CLB Võ Đường Trung Tâm',
@@ -606,6 +776,7 @@ const THEME_KEY='vvn_theme_v6';
         address: document.getElementById('stuAddress').value.trim(),
         
       };
+      if(obj.birthYear&&(!/^(19|20)\d{2}$/.test(obj.birthYear)||obj.birthYear>dateVN().slice(0,4)))return showToast('Năm sinh không hợp lệ.','error');
       if (!obj.name || !obj.studentCode) return showToast('Cần nhập họ tên và mã học sinh.', 'error');
       if(appData.students.some(x=>x.id!==id&&normalizeVN(x.studentCode)===normalizeVN(obj.studentCode))) return showToast('Mã học sinh đã tồn tại.', 'error');
       if(obj.discount>obj.baseFee) return showToast('Miễn giảm không được vượt học phí gốc.', 'error');
@@ -1330,6 +1501,7 @@ const THEME_KEY='vvn_theme_v6';
     window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
     window.addEventListener('DOMContentLoaded',async()=>{
       try{if(localStorage.getItem(THEME_KEY)==='dark')document.documentElement.classList.add('dark');}catch{}
+      configureStudentExcelUI();
       document.getElementById('globalMonthPicker').value=currentMonthVN();
       document.getElementById('stuDob').max=dateVN();document.getElementById('stuBeltDate').max=dateVN();
       renderLogos();switchLoginTab('admin');

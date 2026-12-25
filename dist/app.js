@@ -2,6 +2,8 @@ const THEME_KEY='vvn_theme_v6';
     const DEFAULT_DATA={logo:'',logoScale:100,bankInfo:{bankName:'',accountNo:'',accountHolder:'',qrImage:'',qrScale:100,qrFit:'contain',showQr:false},adminAccounts:[],coachAccounts:[],studentAccounts:[],students:[],attendance:{},tuition:{},ledger:[]};
     let revision=0, lastConfirmed=structuredClone(DEFAULT_DATA), busy=false;
     let appData=structuredClone(DEFAULT_DATA),currentSession=null,loginMode='admin',studentViewMode='table',attendanceSchedule='246',tuitionPillFilter='all',beltChartInstance=null,clbChartInstance=null,currentReceiptCtx=null;
+    const selectedStudentIds=new Set();
+    let visibleStudentIds=[];
     const dateVN = () => {const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const d=Object.fromEntries(parts.map(p=>[p.type,p.value]));return d.year+'-'+d.month+'-'+d.day;};
     const currentMonthVN = () => dateVN().slice(0,7);
     function emptyData() {return structuredClone(DEFAULT_DATA);}
@@ -117,7 +119,7 @@ const THEME_KEY='vvn_theme_v6';
     async function api(action,params={}) {
       const res=await fetch('/api/vovinam',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...params}),cache:'no-store'});
       const body=await res.json().catch(()=>({error:'API không phản hồi đúng. Kiểm tra triển khai máy chủ Vercel.'}));
-      if(!res.ok){const e=new Error(body.error||'Không thực hiện được.');e.status=res.status;throw e;}return body;
+      if(!res.ok){const e=new Error((body.error||'Không thực hiện được.').replace(/học sinh/gi,m=>m[0]===m[0].toUpperCase()?'Môn sinh':'môn sinh'));e.status=res.status;throw e;}return body;
     }
     function acceptSnapshot(result){
       currentSession=result.session;
@@ -145,6 +147,7 @@ const THEME_KEY='vvn_theme_v6';
     function showSession(result){acceptSnapshot(result);renderLogos();if(currentSession.mustChange)lockPasswordScreen();else enterApp();}
     function clearLocalSession(){
       currentSession=null;appData=emptyData();lastConfirmed=emptyData();revision=0;
+      selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();
       currentReceiptCtx=null;
       ['studentsTableBody','studentsGridWrap','attendanceTableBody','attendanceHeadRow','tuitionTableBody','ledgerTableBody','kpiCards','dashboardClubs','tuitionKpiCards','clbProgressWrap','gearProfitCards','studentPortalCard','receiptContent','coachListWrap','adminListWrap'].forEach(id=>{const el=document.getElementById(id);if(el)el.replaceChildren();});
       document.querySelectorAll('#studentModal input,#tab-settings input:not([type=file]),#tab-tuition input[type=text]').forEach(el=>{if(['text','password','email','tel','date','hidden'].includes(el.type))el.value='';});
@@ -303,14 +306,14 @@ const THEME_KEY='vvn_theme_v6';
       document.getElementById('loginScreen')?.classList.add('hidden');
       document.getElementById('mainApp')?.classList.remove('hidden');
       document.getElementById('headerUserName').textContent = currentSession.name || '';
-      const roleLabels = { admin: 'Admin', coach: 'HLV', student: 'Học sinh' };
+      const roleLabels = { admin: 'Admin', coach: 'HLV', student: 'Môn sinh' };
       document.getElementById('headerRoleBadge').textContent = roleLabels[currentSession.role] || '';
 
       const nav = document.getElementById('mainNav');
       const portal = document.getElementById('studentPortalSection');
       document.getElementById('mainApp').dataset.role=currentSession.role;
       if (currentSession.role === 'student') {
-        document.getElementById('pageTitle').textContent='Hồ sơ học sinh';
+        document.getElementById('pageTitle').textContent='Hồ sơ môn sinh';
         nav?.classList.add('hidden');
         document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
         portal?.classList.remove('hidden');
@@ -337,6 +340,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     function switchMainTab(tabId) {
+      if(tabId!=='students'){selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();}
       if (!currentSession || currentSession.role==='student' || (currentSession.role==='coach' && tabId!=='attendance')) return;
       document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
       document.getElementById(`tab-${tabId}`)?.classList.remove('hidden');
@@ -453,7 +457,7 @@ const THEME_KEY='vvn_theme_v6';
       document.getElementById('dashSubtitle').textContent='Tháng '+formatMonthDisplay(m)+' · '+Object.keys(clbMap).length+' CLB / võ đường';
       document.getElementById('dashboardClubs').innerHTML=Object.entries(clbMap).map(([clb,x])=>{const total=x.paid+x.due,pct=total?Math.round(x.paid/total*100):0;return `<div><div class="flex justify-between gap-2 text-sm mb-2"><strong>${esc(clb)}</strong><span class="text-slate-500">${formatVND(x.paid)} / ${formatVND(total)} · ${pct}%</span></div><div class="h-2.5 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden"><div class="h-full bg-emerald-500 rounded-full" style="width:${pct}%"></div></div></div>`;}).join('')||'<p class="text-slate-500">Chưa có dữ liệu.</p>';
       document.getElementById('kpiCards').innerHTML = `
-        <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-slate-700"><div class="text-[11px] font-bold text-slate-500 uppercase">Tổng học sinh</div><div class="text-2xl font-extrabold text-vvnBlue dark:text-vvnYellow mt-1">${appData.students.length}</div></div>
+        <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-slate-700"><div class="text-[11px] font-bold text-slate-500 uppercase">Tổng môn sinh</div><div class="text-2xl font-extrabold text-vvnBlue dark:text-vvnYellow mt-1">${appData.students.length}</div></div>
         <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-slate-700"><div class="text-[11px] font-bold text-slate-500 uppercase">Đang học</div><div class="text-2xl font-extrabold text-emerald-600 mt-1">${active.length}</div></div>
         <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-slate-700"><div class="text-[11px] font-bold text-slate-500 uppercase">Đã thu (${formatMonthDisplay(m)})</div><div class="text-xl font-extrabold text-vvnBlueLight dark:text-emerald-400 mt-1">${formatVND(paidAmt)}</div></div>
         <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-slate-700"><div class="text-[11px] font-bold text-slate-500 uppercase">Còn thiếu</div><div class="text-xl font-extrabold text-rose-600 mt-1">${formatVND(dueAmt)}</div></div>`;
@@ -523,6 +527,114 @@ const THEME_KEY='vvn_theme_v6';
       }
     }
 
+
+    function historyProtectedStudents(){
+      const protectedIds=new Set();
+      for(const rows of Object.values(appData.attendance||{}))
+        for(const [id,days] of Object.entries(rows||{}))
+          if(Object.values(days||{}).some(Boolean))protectedIds.add(id);
+      for(const rows of Object.values(appData.tuition||{}))
+        for(const id of Object.keys(rows||{}))protectedIds.add(id);
+      return protectedIds;
+    }
+    function studentSelectionCheckbox(st){
+      if(!allowed('admin')||!safeId(st.id))return '';
+      return `<input type="checkbox" class="w-4 h-4 cursor-pointer" style="accent-color:#0C2E52" data-student-select="${esc(st.id)}" aria-label="Chọn ${esc(st.name)} (${esc(st.studentCode)})" onchange="toggleStudentSelection(this.dataset.studentSelect,this.checked)" ${selectedStudentIds.has(st.id)?'checked':''}>`;
+    }
+    function setVisibleStudentSelection(list){
+      visibleStudentIds=allowed('admin')?list.filter(s=>safeId(s.id)).map(s=>s.id):[];
+      const visible=new Set(visibleStudentIds);
+      for(const id of selectedStudentIds)if(!visible.has(id))selectedStudentIds.delete(id);
+    }
+    function updateStudentSelectionUI(){
+      const isAdmin=allowed('admin'),count=isAdmin?selectedStudentIds.size:0;
+      const toolbar=document.getElementById('studentSelectionToolbar');
+      if(toolbar)toolbar.classList.toggle('hidden',!isAdmin);
+      const head=document.getElementById('studentSelectionHeader');
+      if(head)head.classList.toggle('hidden',!isAdmin);
+      document.querySelectorAll('[data-select-visible-students]').forEach(el=>{
+        el.checked=visibleStudentIds.length>0&&count===visibleStudentIds.length;
+        el.indeterminate=count>0&&count<visibleStudentIds.length;
+        el.disabled=!isAdmin||busy||!visibleStudentIds.length;
+      });
+      document.querySelectorAll('[data-student-select]').forEach(el=>{el.checked=selectedStudentIds.has(el.dataset.studentSelect);el.disabled=!isAdmin||busy;});
+      document.querySelectorAll('[data-student-selection-row]').forEach(el=>{el.classList.toggle('bg-blue-50',selectedStudentIds.has(el.dataset.studentSelectionRow));el.classList.toggle('dark:bg-blue-900/40',selectedStudentIds.has(el.dataset.studentSelectionRow));});
+      const countEl=document.getElementById('selectedStudentCount');if(countEl)countEl.textContent='Đã chọn: '+count+' môn sinh';
+      const deleteBtn=document.getElementById('deleteSelectedStudentsBtn');if(deleteBtn){deleteBtn.disabled=!isAdmin||busy||count===0;deleteBtn.textContent='Xóa đã chọn ('+count+')';}
+      const clearBtn=document.getElementById('clearStudentSelectionBtn');if(clearBtn)clearBtn.disabled=!isAdmin||busy||count===0;
+    }
+    function toggleStudentSelection(id,checked){
+      if(!allowed('admin')||busy||!visibleStudentIds.includes(id))return;
+      if(checked)selectedStudentIds.add(id);else selectedStudentIds.delete(id);
+      updateStudentSelectionUI();
+    }
+    function toggleAllVisibleStudents(checked){
+      if(!allowed('admin')||busy)return;
+      selectedStudentIds.clear();
+      if(checked)for(const id of visibleStudentIds)selectedStudentIds.add(id);
+      updateStudentSelectionUI();
+    }
+    function clearStudentSelection(){
+      if(busy)return;
+      selectedStudentIds.clear();updateStudentSelectionUI();
+    }
+    function configureStudentSelectionUI(){
+      const wrap=document.getElementById('studentsTableWrap');if(!wrap)return;
+      const headRow=wrap.querySelector('thead tr');
+      if(headRow&&!document.getElementById('studentSelectionHeader')){
+        const th=document.createElement('th');th.id='studentSelectionHeader';
+        th.className='px-3 py-3.5 text-center w-12 hidden';th.scope='col';
+        th.innerHTML='<input type="checkbox" data-select-visible-students aria-label="Chọn tất cả môn sinh đang hiển thị" class="w-4 h-4 cursor-pointer" style="accent-color:#F5C518" onchange="toggleAllVisibleStudents(this.checked)">';
+        headRow.prepend(th);
+      }
+      if(!document.getElementById('studentSelectionToolbar')){
+        const bar=document.createElement('div');bar.id='studentSelectionToolbar';
+        bar.className='hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3';
+        bar.innerHTML=`<div class="flex items-center flex-wrap gap-3"><label class="flex items-center gap-2 text-xs font-bold cursor-pointer"><input type="checkbox" data-select-visible-students aria-label="Chọn tất cả môn sinh đang hiển thị" class="w-4 h-4" style="accent-color:#0C2E52" onchange="toggleAllVisibleStudents(this.checked)"> Chọn tất cả đang hiển thị</label><span id="selectedStudentCount" class="text-sm font-extrabold text-vvnBlue dark:text-vvnYellow" aria-live="polite">Đã chọn: 0 môn sinh</span></div><div class="flex items-center gap-2"><button type="button" id="clearStudentSelectionBtn" onclick="clearStudentSelection()" disabled class="px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-100">Bỏ chọn</button><button type="button" id="deleteSelectedStudentsBtn" onclick="permanentlyDeleteSelectedStudents()" disabled class="px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-sm">Xóa đã chọn (0)</button></div>`;
+        wrap.before(bar);
+      }
+      updateStudentSelectionUI();
+    }
+    // One request and one transaction for the selected eligible profiles.
+    async function permanentlyDeleteSelectedStudents(){
+      if(!guard('admin')||busy)return;
+      const visible=new Set(visibleStudentIds);
+      const selected=appData.students.filter(s=>selectedStudentIds.has(s.id)&&visible.has(s.id)&&safeId(s.id));
+      if(!selected.length)return showToast('Hãy chọn môn sinh cần xóa.','warning');
+      const protectedIds=historyProtectedStudents();
+      const eligible=selected.filter(s=>!protectedIds.has(s.id));
+      const skipped=selected.length-eligible.length;
+      if(!eligible.length)return showToast('Các môn sinh được chọn đều có lịch sử điểm danh hoặc học phí. Hãy chuyển sang Nghỉ học.','warning');
+      const names=eligible.slice(0,5).map(s=>s.name+' ('+s.studentCode+')').join('\n');
+      const more=eligible.length>5?'\n… và '+(eligible.length-5)+' môn sinh khác.':'';
+      const note=skipped?'\n\nGiữ lại '+skipped+' môn sinh đã có lịch sử điểm danh hoặc học phí.':'';
+      if(!confirm('XÓA VĨNH VIỄN '+eligible.length+' môn sinh?\n\n'+names+more+note+'\n\nTài khoản liên quan sẽ bị khóa. Không thể hoàn tác trực tiếp.'))return;
+      setBusy(true);
+      updateStudentSelectionUI();
+      try{
+        const result=await api('students_delete',{studentIds:eligible.map(s=>s.id),revision});
+        acceptSnapshot(result);
+        selectedStudentIds.clear();
+        renderStudents();
+        showToast('Đã xóa '+result.deletedCount+' môn sinh.'+(skipped?' Giữ lại '+skipped+' môn sinh có lịch sử.':''));
+      }catch(e){
+        if(e.status===401)clearLocalSession();
+        else if(e.status===409){try{acceptSnapshot(await api('me'));renderStudents();}catch{}}
+        showToast(e.message+' Chưa xác nhận được việc xóa hàng loạt.','error');
+      }finally{setBusy(false);updateStudentSelectionUI();}
+    }
+    // Rewrite only the initial static labels, never imported student names or records.
+    function normalizeStudentTerminology(){
+      const rename=s=>String(s).replace(/học sinh/gi,m=>m===m.toUpperCase()?'MÔN SINH':m==='Học Sinh'?'Môn Sinh':m[0]===m[0].toUpperCase()?'Môn sinh':'môn sinh');
+      document.title=rename(document.title);
+      const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+      let node;
+      while((node=walker.nextNode()))if(!node.parentElement?.closest('script,style,textarea'))node.nodeValue=rename(node.nodeValue);
+      document.querySelectorAll('[title],[placeholder],[aria-label],button[value],input[type=submit][value]').forEach(el=>{
+        for(const a of ['title','placeholder','aria-label', 'value'])if(el.hasAttribute(a)&&(a!=='value'||el.matches('button[value],input[type=submit]')))el.setAttribute(a,rename(el.getAttribute(a)));
+      });
+    }
+
     function renderStudents() {
       populateStudentClubFilter();
       const q = normalizeVN(document.getElementById('searchStudentInput')?.value || '');
@@ -537,9 +649,11 @@ const THEME_KEY='vvn_theme_v6';
         return normalizeVN(`${esc(s.name)} ${esc(s.studentCode)} ${esc(s.phone)} ${esc(s.personalPhone || '')} ${esc(s.cccd || '')} ${esc(s.address || '')} ${esc(s.clb)} ${esc(s.belt)}`).includes(q);
       });
 
+      setVisibleStudentSelection(list);
       document.getElementById('studentsTableBody').innerHTML = list.map((s, idx) => {
         const discountText = Number(s.discount || 0) > 0 ? `Giảm ${formatVND(s.discount)}` : 'Không giảm';
-        return `<tr class="hover:bg-blue-50/30 dark:hover:bg-slate-700/30 transition-colors">
+        return `<tr data-student-selection-row="${esc(s.id)}" class="hover:bg-blue-50/30 dark:hover:bg-slate-700/30 transition-colors">
+          ${allowed('admin')?`<td class="px-3 py-3.5 text-center">${studentSelectionCheckbox(s)}</td>`:''}
           <td class="px-4 py-3.5 text-xs font-bold text-slate-500 text-center">${idx + 1}</td>
           <td class="px-4 py-3.5">
             <div class="font-bold text-slate-800 dark:text-vvnYellow">${esc(s.name)}</div>
@@ -582,11 +696,12 @@ const THEME_KEY='vvn_theme_v6';
             </div>
           </td>
         </tr>`;
-      }).join('') || '<tr><td colspan="7" class="p-8 text-center text-slate-500">Không tìm thấy môn sinh nào phù hợp.</td></tr>';
+      }).join('') || `<tr><td colspan="${allowed('admin')?8:7}" class="p-8 text-center text-slate-500">Không tìm thấy môn sinh nào phù hợp.</td></tr>`;
 
       document.getElementById('studentCount').textContent= list.length+' / '+appData.students.length+' môn sinh';
-      document.getElementById('studentsGridWrap').innerHTML=list.map(st=>`<article class="bg-white dark:bg-slate-800 p-5 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3"><div class="flex items-center gap-3"><span class="avatar">${esc(st.name.slice(0,1))}</span><div><strong>${esc(st.name)}</strong><p class="text-xs text-slate-500">${esc(st.studentCode)} · ${esc(st.belt)}</p></div></div><p class="text-sm">${esc(st.clb)} • ${formatVND(st.baseFee)}</p><div class="flex justify-between items-center"><span class="text-sm text-slate-500">${esc(st.status)}</span><div class="flex items-center gap-2"><button class="px-3 py-2 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold" onclick="openStudentModal('${st.id}')">Chỉnh sửa</button>${allowed('admin')?`<button type="button" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 text-red-700 dark:text-red-300" onclick="permanentlyDeleteStudent('${st.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`:''}</div></div></article>`).join('');
+      document.getElementById('studentsGridWrap').innerHTML=list.map(st=>`<article data-student-selection-row="${esc(st.id)}" class="bg-white dark:bg-slate-800 p-5 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3"><div class="flex items-center gap-3">${studentSelectionCheckbox(st)}<span class="avatar">${esc(st.name.slice(0,1))}</span><div><strong>${esc(st.name)}</strong><p class="text-xs text-slate-500">${esc(st.studentCode)} · ${esc(st.belt)}</p></div></div><p class="text-sm">${esc(st.clb)} • ${formatVND(st.baseFee)}</p><div class="flex justify-between items-center"><span class="text-sm text-slate-500">${esc(st.status)}</span><div class="flex items-center gap-2"><button class="px-3 py-2 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold" onclick="openStudentModal('${st.id}')">Chỉnh sửa</button>${allowed('admin')?`<button type="button" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 text-red-700 dark:text-red-300" onclick="permanentlyDeleteStudent('${st.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`:''}</div></div></article>`).join('');
       setStudentViewMode(studentViewMode);
+      updateStudentSelectionUI();
       if (window.lucide) lucide.createIcons();
     }
 
@@ -741,247 +856,250 @@ const THEME_KEY='vvn_theme_v6';
     // Embed the actual, validated OOXML workbook for reliable downloads.
     // No HTTP request: a Vercel rewrite or missing static file cannot return HTML as .xlsx.
     const STUDENT_SAMPLE_XLSX_BASE64 =
-      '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'
-      + 'QsG6pLwUNWUs0Umygu3mXK89/XyvNvmPMmqK39D7BYpYv6A7Ur/oFMQoobIHR0Q40odnKXz0cmMf1pE+DP0jRnzjw0aCg0aglB5+'
-      + 'nACqbwvHbtouDRHBUZ2wJsAgrSdJcWCr3sj86tYekWKaogi3cXWVE1WxGfoJkyxZ8fz9ToJAYcQ8bOTTSYbTdkCK4Qhsa32vfbtP'
-      + 'NYt1Rdk9oukOJ5a6e7aQZAJe5eeXMeudOZ8MHO8hjmMcMsVMP+RrTZS9y19F14Nyw3D1lEZbsCKb6g/iReF4Bt9zEGWUtQngg6ov'
-      + 'n+n3jH4ekXWKmk4+OLQ7vHjuNCWzws7YOty3U6tkeZLr6v+sUddStVtPfRLPcD8G0r0k9Y9A0T/UPdU5tpN96NqUfcj2lI3WUtiz'
-      + 'ztRoXZXgGRvquGSh9HVMjEb/SLUzV/8AUEsDBBQAAAAIADVJmV0NHrnoZwAAAHMAAAAUAAAAeGwvc2hhcmVkU3RyaW5ncy54bWwN'
-      + 'ykEOhCAMQNGrkO7HMrMwhoiehWgVEimEdiYcf1j+vL/uPT/mR01SYQ/vyYIhPsqZ+Pbw1eu1wL6t3YmoGSuL6x6ianWIckTKQaZS'
-      + 'iYddpeWgI9uNUhuFUyKR5gc/1s6YQ2IwuP0BUEsDBBQAAAAIADVJmV0kH/PBxy8AAEfYAQAYAAAAeGwvd29ya3NoZWV0cy9zaGVl'
-      + 'dDEueG1snd3NDqXHYefnfa6iwY03kyHP9zmCpcHk9alPH72F2JkA2bXJFtkwyWbIlmVnHwSDYADPOps4g9kEGGSRnbWUkfvQnaTZ'
-      + 'Ikt6qx8f12hF8WFVdfP8uwn81F9/+m/+9qsvX/zNq2+/e/3m65/+ye5ff/InL159/embz15//flP/+R/+Mvw317/5N/87L/507/9'
-      + 'ya/efPvX333x6tXbF+9ufP3dT/72px998fbtNz/5+OPvPv3i1Vcvv/vXb7559fW7f/aLN99+9fLtu7/99vOPv/vm21cvP3t/7asv'
-      + 'P95/8sn5469evv76o5+9e/C9/rvXr3713ebvXnz3xZtfxW9ff/bnr79+9d1PP9p99OL7L/qv3rz56+//cf7spx998v7+Ny+/fvXi'
-      + '7/7imy9fv31/6u2bb/781S/eLq++/PKnH/3b/UcvXn769vXfvGrvjv30o7968/btm6++/+cfvfju7cu37+gX3775X159/dHHP/vT'
-      + 'j//gi9/+3e+/auH9v1X79sVnr37x8pdfvv3v3/wqvXr9+Rfff9mn7x/52598+ubL737464uvXn/9/iv11cu//d2/wuvP3n7x7n8d'
-      + 'P3rxxevPPnv19ff/Fi8+/eV3775W/+MP/6y/8rvb+x9u7/vt/XX+9uGH24fff9mn+dvHH24ff3/7v+LLPv1w+9RvH87zt88/3D7/'
-      + '/su+zd++/HD78kd9za8/3L7228dP5m/ffrh9+/2XfZm/vfvkx28un/x+8d1/xf3+zW33R22++/Eb3G7/x93/8Zvc7vDH/fv/+I1u'
-      + 'd/zjvvwfv9ntTn/c/R+/4e1+/y1v/y99/T/+/Xf79/+Z+LOXb19+/zffvvnVi2/ff8///r8Qh363/zfj/X/CPv3+zL99d+i7999g'
-      + '3/l3b799/0/+5meP3/ynF9/99tf/8fsv4m9+9wX1K//d765chyvpt7/+Dy/e/ub//lp3Ft/5+ee/+T//7sV3r7/+Qpf+zJf+4t3X'
-      + '68WyLH+mO3ff+ae//+2v//eXLz794re//vcvvnz97mv54t3//N/0QvhnvtR/+vu/fNHeXfrPL7745d/5KxyfXF1+8w8vvv7iN/8X'
-      + 'P570z32t/79/+PrF37z7qutS9qXlt//4n7958U//8eVrXSq+VL/4zf/78sXbL3inPhvv0++/ON36c9/6y29/+4//8PXn776s3/wD'
-      + 'v7THP//N69MX33zxm//y4vN33wA+1dWf++rj9W9//b9+/eLz17/9x//0le6tvhff3fs/Xr/7Nv1fPHf73bXbcO1/evnlm83xj99/'
-      + 'j/yD75j7333H/P67+j//HXP//vF3/zn7+Pff82DLD/bJH9ifwe6wAIuwBMuwAqs/2P4P7M9x7vGD7f7Afg5bcbf9oX3waR9mPu0D'
-      + 'Pm3YcsCnDbvDAizCEizDCqwe8Gnj3OOATxu24m47PPu0jzOf9hGfNmw54tOG3WEBFmEJlmEFVo/4tHHuccSnDVtxtx2ffdqnmU/7'
-      + 'hE8btpzwacPusACLsATLsAKrJ3zaOPc44dOGrbjbTs8+7fPMp33Gpw1bzvi0YXdYgEVYgmVYgdUzPm2ce5zxacNW3G3nZ5/2ZebT'
-      + 'vuDThi0XfNqwOyzAIizBMqzA6gWfNs49Lvi0YSvutsuzT/s682lf8WnDlis+bdgdFmARlmAZVmD1ik8b5x5XfNqwFXfb9dmnfZv5'
-      + 'tG/4tGHLDZ827A4LsAhLsAwrsHrDp41zjxs+bdiKu+327NP+/v/T+Jc/7u9PffB5C5cfcfOJC+/CIIzCJMzCIqw/4uaT18nHj7j5'
-      + '7IWrrrcNfvjx76Y+/p0+fuDyI24/fuBdGIRRmIRZWIT1R9x+/Dj5+BG3Hz9w1fW2wQ8//qnc3Kk3hctOxSm8C4MwCpMwC4uw7lSe'
-      + 'OvnYqT2Fq6633dP83E31504BKlx2SlDhXRiEUZiEWViEdacU1cnHTjEqXHW97Z726G4qSHcqUuGyU5MK78IgjMIkzMIirDu1qU4+'
-      + 'dqpT4arrbfc0UHdThbpTogqXnSJVeBcGYRQmYRYWYd0pVnXysVOuClddb7unxbqbStadmlW47FStwrswCKMwCbOwCOtO9aqTj536'
-      + 'Vbjqets9TdjdVMPuFLHCZaeMFd6FQRiFSZiFRVh3ylmdfOwUtMJV19vuadPupqJ2p6oVLjt1rfAuDMIoTMIsLMK6U9/q5GOnwhWu'
-      + 'ut52TyN3N1W5O2WucNkpdIV3YRBGYRJmYRHWnYJXJx87Ja9w1fW2e1q9+6nq3at6hcte1Su8C4MwCpMwC4uw7lW9OvnYq3qFq663'
-      + '/dPq3U9V717VK1z2ql7hXRiEUZiEWViEda/q1cnHXtUrXHW97Z9W737uB1n5o6z8YVb+OCt/oJU/0sofauWPtfIHW/mjrfzhVv54'
-      + 'K3/AlT/iyh9y5Y+5Pq3e/VT17lW9wmWv6hXehUEYhUmYhUVY96penXzsVb3CVdfb/mn17qeqd6/qFS57Va/wLgzCKEzCLCzCulf1'
-      + '6uRjr+oVrrre9k+rdz9VvXtVr3DZq3qFd2EQRmESZmER1r2qVycfe1WvcNX1tn9avfup6t2reoXLXtUrvAuDMAqTMAuLsO5VvTr5'
-      + '2Kt6hauut/3T6t1PVe9e1Stc9qpe4V0YhFGYhFlYhHWv6tXJx17VK1x1ve2fVu9+qnr3ql7hslf1Cu/CIIzCJMzCIqx7Va9OPvaq'
-      + 'XuGq623/tHr3U9W7V/UKl72qV3gXBmEUJmEWFmHdq3p18rFX9QpXXW/7p9V7mKreg6pXuBxUvcK7MAijMAmzsAjrQdWrk4+Dqle4'
-      + '6no7PK3ew1T1HlS9wuWg6hXehUEYhUmYhUVYD6penXwcVL3CVdfb4Wn1Hqaq96DqFS4HVa/wLgzCKEzCLCzCelD16uTjoOoVrrre'
-      + 'Dk+r9zD3c435k435s43504358435E475M475U475c475k475s47504758475E4/5M4/5U4+fVu9hqnoPql7hclD1Cu/CIIzCJMzC'
-      + 'IqwHVa9OPg6qXuGq6+3wtHoPU9V7UPUKl4OqV3gXBmEUJmEWFmE9qHp18nFQ9QpXXW+Hp9V7mKreg6pXuBxUvcK7MAijMAmzsAjr'
-      + 'QdWrk4+Dqle46no7PK3ew1T1HlS9wuWg6hXehUEYhUmYhUVYD6penXwcVL3CVdfb4Wn1Hqaq96DqFS4HVa/wLgzCKEzCLCzCelD1'
-      + '6uTjoOoVrrreDk+r9zBVvQdVr3A5qHqFd2EQRmESZmER1oOqVycfB1WvcNX1dnhavcep6j2qeoXLUdUrvAuDMAqTMAuLsB5VvTr5'
-      + 'OKp6hauut+PT6j1OVe9R1Stcjqpe4V0YhFGYhFlYhPWo6tXJx1HVK1x1vR2fVu9xqnqPql7hclT1Cu/CIIzCJMzCIqxHVa9OPo6q'
-      + 'XuGq6+34tHqPU9V7VPUKl6OqV3gXBmEUJmEWFmE9qnp18nFU9QpXXW/Hp9V7nPslt/w1t/xFt/xVt/xlt/x1t/yFt/yVt/ylt/y1'
-      + 't/zFt/zVt/zlt/z1t/wFuPwVuE+r9zhVvUdVr3A5qnqFd2EQRmESZmER1qOqVycfR1WvcNX1dnxavcep6j2qeoXLUdUrvAuDMAqT'
-      + 'MAuLsB5VvTr5OKp6hauut+PT6j1OVe9R1Stcjqpe4V0YhFGYhFlYhPWo6tXJx1HVK1x1vR2fVu9xqnqPql7hclT1Cu/CIIzCJMzC'
-      + 'IqxHVa9OPo6qXuGq6+34tHqPU9V7VPUKl6OqV3gXBmEUJmEWFmE9qnp18nFU9QpXXW/Hp9V7mqrek6pXuJxUvcK7MAijMAmzsAjr'
-      + 'SdWrk4+Tqle46no7Pa3e01T1nlS9wuWk6hXehUEYhUmYhUVYT6penXycVL3CVdfb6Wn1nqaq96TqFS4nVa/wLgzCKEzCLCzCelL1'
-      + '6uTjpOoVrrreTk+r9zRVvSdVr3A5qXqFd2EQRmESZmER1pOqVycfJ1WvcNX1dnpavaep6j2peoXLSdUrvAuDMAqTMAuLsJ5UvTr5'
-      + 'OKl6hauut9PT6j3N/c5T/K2n+HtP8Tef4u8+xd9+ir//FH8DKv4OVPwtqPh7UPE3oeLvQsXfhoq/DxV/I6qn1Xuaqt6Tqle4nFS9'
-      + 'wrswCKMwCbOwCOtJ1auTj5OqV7jqejs9rd7TVPWeVL3C5aTqFd6FQRiFSZiFRVhPql6dfJxUvcJV19vpafWepqr3pOoVLidVr/Au'
-      + 'DMIoTMIsLMJ6UvXq5OOk6hWuut5OT6v3NFW9J1WvcDmpeoV3YRBGYRJmYRHWk6pXJx8nVa9w1fV2elq956nqPat6hctZ1Su8C4Mw'
-      + 'CpMwC4uwnlW9Ovk4q3qFq66389PqPU9V71nVK1zOql7hXRiEUZiEWViE9azq1cnHWdUrXHW9nZ9W73mqes+qXuFyVvUK78IgjMIk'
-      + 'zMIirGdVr04+zqpe4arr7fy0es9T1XtW9QqXs6pXeBcGYRQmYRYWYT2renXycVb1Clddb+en1Xueqt6zqle4nFW9wrswCKMwCbOw'
-      + 'COtZ1auTj7OqV7jqejs/rd7zVPWeVb3C5azqFd6FQRiFSZiFRVjPql6dfJxVvcJV19v5afWep6r3rOoVLmdVr/AuDMIoTMIsLMJ6'
-      + 'VvXq5OOs6hWuut7OT6v3PFW9Z1WvcDmreoV3YRBGYRJmYRHWs6pXJx9nVa9w1fV2flq956nqPat6hctZ1Su8C4MwCpMwC4uwnlW9'
-      + 'Ovk4q3qFq66389PqPU9V71nVK1zOql7hXRiEUZiEWViE9azq1cnHWdUrXHW9nZ9W72Wqei+qXuFyUfUK78IgjMIkzMIirBdVr04+'
-      + 'Lqpe4arr7fK0ei9T1XtR9QqXi6pXeBcGYRQmYRYWYb2oenXycVH1Clddb5en1XuZqt6Lqle4XFS9wrswCKMwCbOwCOtF1auTj4uq'
-      + 'V7jqers8rd7LVPVeVL3C5aLqFd6FQRiFSZiFRVgvql6dfFxUvcJV19vlafVepqr3ouoVLhdVr/AuDMIoTMIsLMJ6UfXq5OOi6hWu'
-      + 'ut4uT6v3MlW9F1WvcLmoeoV3YRBGYRJmYRHWi6pXJx8XVa9w1fV2eVq9l6nqvah6hctF1Su8C4MwCpMwC4uwXlS9Ovm4qHqFq663'
-      + 'y9Pqvcz9OUT8g4j4JxHxjyLin0XEP4yIfxoR/zgi/nlE/AOJ+CcS8Y8k4p9JxD+UiH8qEf9YoqfVe5mq3ouqV7hcVL3CuzAIozAJ'
-      + 's7AI60XVq5OPi6pXuOp6uzyt3stU9V5UvcLlouoV3oVBGIVJmIVFWC+qXp18XFS9wlXX2+Vp9V6nqveq6hUuV1Wv8C4MwihMwiws'
-      + 'wnpV9erk46rqFa663q5Pq/c6Vb1XVa9wuap6hXdhEEZhEmZhEdarqlcnH1dVr3DV9XZ9Wr3Xqeq9qnqFy1XVK7wLgzAKkzALi7Be'
-      + 'Vb06+biqeoWrrrfr0+q9TlXvVdUrXK6qXuFdGIRRmIRZWIT1qurVycdV1Stcdb1dn1bvdap6r6pe4XJV9QrvwiCMwiTMwiKsV1Wv'
-      + 'Tj6uql7hquvt+rR6r1PVe1X1Cperqld4FwZhFCZhFhZhvap6dfJxVfUKV11v16fVe52q3quqV7hcVb3CuzAIozAJs7AI61XVq5OP'
-      + 'q6pXuOp6uz6t3utU9V5VvcLlquoV3oVBGIVJmIVFWK+qXp18XFW9wlXX2/Vp9V6nqveq6hUuV1Wv8C4MwihMwiwswnpV9erk46rq'
-      + 'Fa663q5Pq/c6Vb1XVa9wuap6hXdhEEZhEmZhEdarqlcnH1dVr3DV9XZ9Wr23qeq9qXqFy03VK7wLgzAKkzALi7DeVL06+bipeoWr'
-      + 'rrfb0+q9TVXvTdUrXG6qXuFdGIRRmIRZWIT1purVycdN1Stcdb3dnlbvbap6b6pe4XJT9QrvwiCMwiTMwiKsN1WvTj5uql7hquvt'
-      + '9rR6b1PVe1P1Cpebqld4FwZhFCZhFhZhval6dfJxU/UKV11vt6fVe5uq3puqV7jcVL3CuzAIozAJs7AI603Vq5OPm6pXuOp6uz2t'
-      + '3ttU9d5UvcLlpuoV3oVBGIVJmIVFWG+qXp183FS9wlXX2+1p9d6mqvem6hUuN1Wv8C4MwihMwiwswnpT9erk46bqFa663m5Pq/c2'
-      + 'Vb03Va9wual6hXdhEEZhEmZhEdabqlcnHzdVr3DV9XZ7Wr23qeq9qXqFy03VK7wLgzAKkzALi7DeVL06+bipeoWrrrfb0+q9TVXv'
-      + 'TdUrXG6qXuFdGIRRmIRZWIT1purVycdN1Stcdb3dnlbv7pOp7H1/7IMBqEvXzQTUOzVQIzVRM7VQa9ftH52ss4+umzGoK19oW8Ue'
-      + 'Ux38/hj2UAl3HfZQC1MDNVITNVMLtXYd9lATdx32UBXzhbZV7DEVxu+PYQ+lcddhD8UxNVAjNVEztVBr12EPRXLXYQ9lMl9oW8Ue'
-      + 'U6X8/hj2UCt3HfZQLVMDNVITNVMLtXYd9lA1dx32UDfzhbZV7DGVzu+PYQ/Fc9dhD+UzNVAjNVEztVBr12EPZXTXYQ+FNF9oW8Ue'
-      + 'Uy39/hj2UE13HfZQT1MDNVITNVMLtXYd9lBXdx32UFnzhbZV7DEV1++PYQ/ldddhDwU2NVAjNVEztVBr12EPhXbXYQ+lNl9oW8Ue'
-      + 'U7X9/hj2UG93HfZQcVMDNVITNVMLtXYd9lB5dx32UHvzhbZV7DGV3++PYQ8FeNdhDyU4NVAjNVEztVBr12EPpXjXYQ/FOF9oW8Ue'
-      + 'Uz3+/hj2UJF3HfZQk1MDNVITNVMLtXYd9lCbdx32UJ3zhbbVD/fYzfX5jn0uXbpu95DeqYEaqYmaqYVau2730NlH1+0e0pUvtK1i'
-      + 'j7k+37HPpUvXYQ/2uTRQIzVRM7VQa9dhD/b5jn0uXflC2yr2mOvzHftcunQd9mCfSwM1UhM1Uwu1dh32YJ/v2OfSlS+0rWKPuT7f'
-      + 'sc+lS9dhD/a5NFAjNVEztVBr12EP9vmOfS5d+ULbKvaY6/Md+1y6dB32YJ9LAzVSEzVTC7V2HfZgn+/Y59KVL7StYo+5Pt+xz6VL'
-      + '12EP9rk0UCM1UTO1UGvXYQ/2+Y59Ll35Qtsq9pjr8x37XLp0HfZgn0sDNVITNVMLtXYd9mCf79jn0pUvtK1ij7k+37HPpUvXYQ/2'
-      + 'uTRQIzVRM7VQa9dhD/b5jn0uXflC2yr2mOvzHftcunQd9mCfSwM1UhM1Uwu1dh32YJ/v2OfSlS+0rWKPuT7fsc+lS9dhD/a5NFAj'
-      + 'NVEztVBr12EP9vmOfS5d+ULb6od77Of6fM8+ly5dt3tI79RAjdREzdRCrV23e+jso+t2D+nKF9pWscdcn+/Z59Kl67AH+1waqJGa'
-      + 'qJlaqLXrsAf7fM8+l658oW0Ve8z1+Z59Ll26Dnuwz6WBGqmJmqmFWrsOe7DP9+xz6coX2laxx1yf79nn0qXrsAf7XBqokZqomVqo'
-      + 'teuwB/t8zz6XrnyhbRV7zPX5nn0uXboOe7DPpYEaqYmaqYVauw57sM/37HPpyhfaVrHHXJ/v2efSpeuwB/tcGqiRmqiZWqi167AH'
-      + '+3zPPpeufKFtFXvM9fmefS5dug57sM+lgRqpiZqphVq7Dnuwz/fsc+nKF9pWscdcn+/Z59Kl67AH+1waqJGaqJlaqLXrsAf7fM8+'
-      + 'l658oW0Ve8z1+Z59Ll26Dnuwz6WBGqmJmqmFWrsOe7DP9+xz6coX2laxx1yf79nn0qXrsAf7XBqokZqomVqoteuwB/t8zz6Xrnyh'
-      + 'bfXDPQ5zfX5gn0uXrts9pHdqoEZqomZqodau2z109tF1u4d05Qttq9hjrs8P7HPp0nXYg30uDdRITdRMLdTaddiDfX5gn0tXvtC2'
-      + 'ij3m+vzAPpcuXYc92OfSQI3URM3UQq1dhz3Y5wf2uXTlC22r2GOuzw/sc+nSddiDfS4N1EhN1Ewt1Np12IN9fmCfS1e+0LaKPeb6'
-      + '/MA+ly5dhz3Y59JAjdREzdRCrV2HPdjnB/a5dOULbavYY67PD+xz6dJ12IN9Lg3USE3UTC3U2nXYg31+YJ9LV77Qtoo95vr8wD6X'
-      + 'Ll2HPdjn0kCN1ETN1EKtXYc92OcH9rl05Qttq9hjrs8P7HPp0nXYg30uDdRITdRMLdTaddiDfX5gn0tXvtC2ij3m+vzAPpcuXYc9'
-      + '2OfSQI3URM3UQq1dhz3Y5wf2uXTlC22r2GOuzw/sc+nSddiDfS4N1EhN1Ewt1Np12IN9fmCfS1e+0Lb64R7HuT4/ss+lS9ftHtI7'
-      + 'NVAjNVEztVBr1+0eOvvout1DuvKFtlXsMdfnR/a5dOk67ME+lwZqpCZqphZq7TrswT4/ss+lK19oW8Uec31+ZJ9Ll67DHuxzaaBG'
-      + 'aqJmaqHWrsMe7PMj+1y68oW2Vewx1+dH9rl06TrswT6XBmqkJmqmFmrtOuzBPj+yz6UrX2hbxR5zfX5kn0uXrsMe7HNpoEZqomZq'
-      + 'odauwx7s8yP7XLryhbZV7DHX50f2uXTpOuzBPpcGaqQmaqYWau067ME+P7LPpStfaFvFHnN9fmSfS5euwx7sc2mgRmqiZmqh1q7D'
-      + 'HuzzI/tcuvKFtlXsMdfnR/a5dOk67ME+lwZqpCZqphZq7TrswT4/ss+lK19oW8Uec31+ZJ9Ll67DHuxzaaBGaqJmaqHWrsMe7PMj'
-      + '+1y68oW2Vewx1+dH9rl06TrswT6XBmqkJmqmFmrtOuzBPj+yz6UrX2hb/XCP01yfn9jn0qXrdg/pnRqokZqomVqotet2D519dN3u'
-      + 'IV35Qtsq9pjr8xP7XLp0HfZgn0sDNVITNVMLtXYd9mCfn9jn0pUvtK1ij7k+P7HPpUvXYQ/2uTRQIzVRM7VQa9dhD/b5iX0uXflC'
-      + '2yr2mOvzE/tcunQd9mCfSwM1UhM1Uwu1dh32YJ+f2OfSlS+0rWKPuT4/sc+lS9dhD/a5NFAjNVEztVBr12EP9vmJfS5d+ULbKvaY'
-      + '6/MT+1y6dB32YJ9LAzVSEzVTC7V2HfZgn5/Y59KVL7StYo+5Pj+xz6VL12EP9rk0UCM1UTO1UGvXYQ/2+Yl9Ll35Qtsq9pjr8xP7'
-      + 'XLp0HfZgn0sDNVITNVMLtXYd9mCfn9jn0pUvtK1ij7k+P7HPpUvXYQ/2uTRQIzVRM7VQa9dhD/b5iX0uXflC2yr2mOvzE/tcunQd'
-      + '9mCfSwM1UhM1Uwu1dh32YJ+f2OfSlS+0rX64x3muz8/sc+nSdbuH9E4N1EhN1Ewt1Np1u4fOPrpu95CufKFtFXvM9fmZfS5dug57'
-      + 'sM+lgRqpiZqphVq7Dnuwz8/sc+nKF9pWscdcn5/Z59Kl67AH+1waqJGaqJlaqLXrsAf7/Mw+l658oW0Ve8z1+Zl9Ll26Dnuwz6WB'
-      + 'GqmJmqmFWrsOe7DPz+xz6coX2laxx1yfn9nn0qXrsAf7XBqokZqomVqoteuwB/v8zD6XrnyhbRV7zPX5mX0uXboOe7DPpYEaqYma'
-      + 'qYVauw57sM/P7HPpyhfaVrHHXJ+f2efSpeuwB/tcGqiRmqiZWqi167AH+/zMPpeufKFtFXvM9fmZfS5dug57sM+lgRqpiZqphVq7'
-      + 'Dnuwz8/sc+nKF9pWscdcn5/Z59Kl67AH+1waqJGaqJlaqLXrsAf7/Mw+l658oW0Ve8z1+Zl9Ll26Dnuwz6WBGqmJmqmFWrsOe7DP'
-      + 'z+xz6coX2lY/3OMy1+cX9rl06brdQ3qnBmqkJmqmFmrtut1DZx9dt3tIV77Qtoo95vr8wj6XLl2HPdjn0kCN1ETN1EKtXYc92OcX'
-      + '9rl05Qttq9hjrs8v7HPp0nXYg30uDdRITdRMLdTaddiDfX5hn0tXvtC2ij3m+vzCPpcuXYc92OfSQI3URM3UQq1dhz3Y5xf2uXTl'
-      + 'C22r2GOuzy/sc+nSddiDfS4N1EhN1Ewt1Np12IN9fmGfS1e+0LaKPeb6/MI+ly5dhz3Y59JAjdREzdRCrV2HPdjnF/a5dOULbavY'
-      + 'Y67PL+xz6dJ12IN9Lg3USE3UTC3U2nXYg31+YZ9LV77Qtoo95vr8wj6XLl2HPdjn0kCN1ETN1EKtXYc92OcX9rl05Qttq9hjrs8v'
-      + '7HPp0nXYg30uDdRITdRMLdTaddiDfX5hn0tXvtC2ij3m+vzCPpcuXYc92OfSQI3URM3UQq1dhz3Y5xf2uXTlC22rH+5xnevzK/tc'
-      + 'unTd7iG9UwM1UhM1Uwu1dt3uobOPrts9pCtfaFvFHnN9fmWfS5euwx7sc2mgRmqiZmqh1q7DHuzzK/tcuvKFtlXsMdfnV/a5dOk6'
-      + '7ME+lwZqpCZqphZq7TrswT6/ss+lK19oW8Uec31+ZZ9Ll67DHuxzaaBGaqJmaqHWrsMe7PMr+1y68oW2Vewx1+dX9rl06TrswT6X'
-      + 'BmqkJmqmFmrtOuzBPr+yz6UrX2hbxR5zfX5ln0uXrsMe7HNpoEZqomZqodauwx7s8yv7XLryhbZV7DHX51f2uXTpOuzBPpcGaqQm'
-      + 'aqYWau067ME+v7LPpStfaFvFHnN9fmWfS5euwx7sc2mgRmqiZmqh1q7DHuzzK/tcuvKFtlXsMdfnV/a5dOk67ME+lwZqpCZqphZq'
-      + '7TrswT6/ss+lK19oW8Uec31+ZZ9Ll67DHuxzaaBGaqJmaqHWrsMe7PMr+1y68oW21Q/3uM31+Y19Ll26bveQ3qmBGqmJmqmFWrtu'
-      + '99DZR9ftHtKVL7StYo+5Pr+xz6VL12EP9rk0UCM1UTO1UGvXYQ/2+Y19Ll35Qtsq9pjr8xv7XLp0HfZgn0sDNVITNVMLtXYd9mCf'
-      + '39jn0pUvtK1ij7k+v7HPpUvXYQ/2uTRQIzVRM7VQa9dhD/b5jX0uXflC2yr2mOvzG/tcunQd9mCfSwM1UhM1Uwu1dh32YJ/f2OfS'
-      + 'lS+0rWKPuT6/sc+lS9dhD/a5NFAjNVEztVBr12EP9vmNfS5d+ULbKvaY6/Mb+1y6dB32YJ9LAzVSEzVTC7V2HfZgn9/Y59KVL7St'
-      + 'Yo+5Pr+xz6VL12EP9rk0UCM1UTO1UGvXYQ/2+Y19Ll35Qtsq9pjr8xv7XLp0HfZgn0sDNVITNVMLtXYd9mCf39jn0pUvtK1ij7k+'
-      + 'v7HPpUvXYQ/2uTRQIzVRM7VQa9dhD/b5jX0uXflC2+oHe+w/merz98c+2IO6dN3sQb1TAzVSEzVTC7V23ezBs4+umz2oK19oW8Ue'
-      + 'U33+/hj2UJ93HfZQn1MDNVITNVMLtXYd9lCfdx32UJ/zhbZV7DHV5++PYQ/1eddhD/U5NVAjNVEztVBr12EP9XnXYQ/1OV9oW8Ue'
-      + 'U33+/hj2UJ93HfZQn1MDNVITNVMLtXYd9lCfdx32UJ/zhbZV7DHV5++PYQ/1eddhD/U5NVAjNVEztVBr12EP9XnXYQ/1OV9oW8Ue'
-      + 'U33+/hj2UJ93HfZQn1MDNVITNVMLtXYd9lCfdx32UJ/zhbZV7DHV5++PYQ/1eddhD/U5NVAjNVEztVBr12EP9XnXYQ/1OV9oW8Ue'
-      + 'U33+/hj2UJ93HfZQn1MDNVITNVMLtXYd9lCfdx32UJ/zhbZV7DHV5++PYQ/1eddhD/U5NVAjNVEztVBr12EP9XnXYQ/1OV9oW8Ue'
-      + 'U33+/hj2UJ93HfZQn1MDNVITNVMLtXYd9lCfdx32UJ/zhbbVD/fYzfX5jn0uXbpu95DeqYEaqYmaqYVau2730NlH1+0e0pUvtK1i'
-      + 'j7k+37HPpUvXYQ/2uTRQIzVRM7VQa9dhD/b5jn0uXflC2yr2mOvzHftcunQd9mCfSwM1UhM1Uwu1dh32YJ/v2OfSlS+0rWKPuT7f'
-      + 'sc+lS9dhD/a5NFAjNVEztVBr12EP9vmOfS5d+ULbKvaY6/Md+1y6dB32YJ9LAzVSEzVTC7V2HfZgn+/Y59KVL7StYo+5Pt+xz6VL'
-      + '12EP9rk0UCM1UTO1UGvXYQ/2+Y59Ll35Qtsq9pjr8x37XLp0HfZgn0sDNVITNVMLtXYd9mCf79jn0pUvtK1ij7k+37HPpUvXYQ/2'
-      + 'uTRQIzVRM7VQa9dhD/b5jn0uXflC2yr2mOvzHftcunQd9mCfSwM1UhM1Uwu1dh32YJ/v2OfSlS+0rWKPuT7fsc+lS9dhD/a5NFAj'
-      + 'NVEztVBr12EP9vmOfS5d+ULb6od77Of6fM8+ly5dt3tI79RAjdREzdRCrV23e+jso+t2D+nKF9pWscdcn+/Z59Kl67AH+1waqJGa'
-      + 'qJlaqLXrsAf7fM8+l658oW0Ve8z1+Z59Ll26Dnuwz6WBGqmJmqmFWrsOe7DP9+xz6coX2laxx1yf79nn0qXrsAf7XBqokZqomVqo'
-      + 'teuwB/t8zz6XrnyhbRV7zPX5nn0uXboOe7DPpYEaqYmaqYVauw57sM/37HPpyhfaVrHHXJ/v2efSpeuwB/tcGqiRmqiZWqi167AH'
-      + '+3zPPpeufKFtFXvM9fmefS5dug57sM+lgRqpiZqphVq7Dnuwz/fsc+nKF9pWscdcn+/Z59Kl67AH+1waqJGaqJlaqLXrsAf7fM8+'
-      + 'l658oW0Ve8z1+Z59Ll26Dnuwz6WBGqmJmqmFWrsOe7DP9+xz6coX2laxx1yf79nn0qXrsAf7XBqokZqomVqoteuwB/t8zz6Xrnyh'
-      + 'bfXDPQ5zfX5gn0uXrts9pHdqoEZqomZqodau2z109tF1u4d05Qttq9hjrs8P7HPp0nXYg30uDdRITdRMLdTaddiDfX5gn0tXvtC2'
-      + 'ij3m+vzAPpcuXYc92OfSQI3URM3UQq1dhz3Y5wf2uXTlC22r2GOuzw/sc+nSddiDfS4N1EhN1Ewt1Np12IN9fmCfS1e+0LaKPeb6'
-      + '/MA+ly5dhz3Y59JAjdREzdRCrV2HPdjnB/a5dOULbavYY67PD+xz6dJ12IN9Lg3USE3UTC3U2nXYg31+YJ9LV77Qtoo95vr8wD6X'
-      + 'Ll2HPdjn0kCN1ETN1EKtXYc92OcH9rl05Qttq9hjrs8P7HPp0nXYg30uDdRITdRMLdTaddiDfX5gn0tXvtC2ij3m+vzAPpcuXYc9'
-      + '2OfSQI3URM3UQq1dhz3Y5wf2uXTlC22r2GOuzw/sc+nSddiDfS4N1EhN1Ewt1Np12IN9fmCfS1e+0Lb64R7HuT4/ss+lS9ftHtI7'
-      + 'NVAjNVEztVBr1+0eOvvout1DuvKFtlXsMdfnR/a5dOk67ME+lwZqpCZqphZq7TrswT4/ss+lK19oW8Uec31+ZJ9Ll67DHuxzaaBG'
-      + 'aqJmaqHWrsMe7PMj+1y68oW2Vewx1+dH9rl06TrswT6XBmqkJmqmFmrtOuzBPj+yz6UrX2hbxR5zfX5kn0uXrsMe7HNpoEZqomZq'
-      + 'odauwx7s8yP7XLryhbZV7DHX50f2uXTpOuzBPpcGaqQmaqYWau067ME+P7LPpStfaFvFHnN9fmSfS5euwx7sc2mgRmqiZmqh1q7D'
-      + 'HuzzI/tcuvKFtlXsMdfnR/a5dOk67ME+lwZqpCZqphZq7TrswT4/ss+lK19oW8Uec31+ZJ9Ll67DHuxzaaBGaqJmaqHWrsMe7PMj'
-      + '+1y68oW2Vewx1+dH9rl06TrswT6XBmqkJmqmFmrtOuzBPj+yz6UrX2hb/XCP01yfn9jn0qXrdg/pnRqokZqomVqotet2D519dN3u'
-      + 'IV35Qtsq9pjr8xP7XLp0HfZgn0sDNVITNVMLtXYd9mCfn9jn0pUvtK1ij7k+P7HPpUvXYQ/2uTRQIzVRM7VQa9dhD/b5iX0uXflC'
-      + '2yr2mOvzE/tcunQd9mCfSwM1UhM1Uwu1dh32YJ+f2OfSlS+0rWKPuT4/sc+lS9dhD/a5NFAjNVEztVBr12EP9vmJfS5d+ULbKvaY'
-      + '6/MT+1y6dB32YJ9LAzVSEzVTC7V2HfZgn5/Y59KVL7StYo+5Pj+xz6VL12EP9rk0UCM1UTO1UGvXYQ/2+Yl9Ll35Qtsq9pjr8xP7'
-      + 'XLp0HfZgn0sDNVITNVMLtXYd9mCfn9jn0pUvtK1ij7k+P7HPpUvXYQ/2uTRQIzVRM7VQa9dhD/b5iX0uXflC2yr2mOvzE/tcunQd'
-      + '9mCfSwM1UhM1Uwu1dh32YJ+f2OfSlS+0rX64x3muz8/sc+nSdbuH9E4N1EhN1Ewt1Np1u4fOPrpu95CufKFtFXvM9fmZfS5dug57'
-      + 'sM+lgRqpiZqphVq7Dnuwz8/sc+nKF9pWscdcn5/Z59Kl67AH+1waqJGaqJlaqLXrsAf7/Mw+l658oW0Ve8z1+Zl9Ll26Dnuwz6WB'
-      + 'GqmJmqmFWrsOe7DPz+xz6coX2laxx1yfn9nn0qXrsAf7XBqokZqomVqoteuwB/v8zD6XrnyhbRV7zPX5mX0uXboOe7DPpYEaqYma'
-      + 'qYVauw57sM/P7HPpyhfaVrHHXJ+f2efSpeuwB/tcGqiRmqiZWqi167AH+/zMPpeufKFtFXvM9fmZfS5dug57sM+lgRqpiZqphVq7'
-      + 'Dnuwz8/sc+nKF9pWscdcn5/Z59Kl67AH+1waqJGaqJlaqLXrsAf7/Mw+l658oW0Ve8z1+Zl9Ll26Dnuwz6WBGqmJmqmFWrsOe7DP'
-      + 'z+xz6coX2lY/3OMy1+cX9rl06brdQ3qnBmqkJmqmFmrtut1DZx9dt3tIV77Qtoo95vr8wj6XLl2HPdjn0kCN1ETN1EKtXYc92OcX'
-      + '9rl05Qttq9hjrs8v7HPp0nXYg30uDdRITdRMLdTaddiDfX5hn0tXvtC2ij3m+vzCPpcuXYc92OfSQI3URM3UQq1dhz3Y5xf2uXTl'
-      + 'C22r2GOuzy/sc+nSddiDfS4N1EhN1Ewt1Np12IN9fmGfS1e+0LaKPeb6/MI+ly5dhz3Y59JAjdREzdRCrV2HPdjnF/a5dOULbavY'
-      + 'Y67PL+xz6dJ12IN9Lg3USE3UTC3U2nXYg31+YZ9LV77Qtoo95vr8wj6XLl2HPdjn0kCN1ETN1EKtXYc92OcX9rl05Qttq9hjrs8v'
-      + '7HPp0nXYg30uDdRITdRMLdTaddiDfX5hn0tXvtC2ij3m+vzCPpcuXYc92OfSQI3URM3UQq1dhz3Y5xf2uXTlC22rH+5xnevzK/tc'
-      + 'unTd7iG9UwM1UhM1Uwu1dt3uobOPrts9pCtfaFvFHnN9fmWfS5euwx7sc2mgRmqiZmqh1q7DHuzzK/tcuvKFtlXsMdfnV/a5dOk6'
-      + '7ME+lwZqpCZqphZq7TrswT6/ss+lK19oW8Uec31+ZZ9Ll67DHuxzaaBGaqJmaqHWrsMe7PMr+1y68oW2Vewx1+dX9rl06TrswT6X'
-      + 'BmqkJmqmFmrtOuzBPr+yz6UrX2hbxR5zfX5ln0uXrsMe7HNpoEZqomZqodauwx7s8yv7XLryhbZV7DHX51f2uXTpOuzBPpcGaqQm'
-      + 'aqYWau067ME+v7LPpStfaFvFHnN9fmWfS5euwx7sc2mgRmqiZmqh1q7DHuzzK/tcuvKFtlXsMdfnV/a5dOk67ME+lwZqpCZqphZq'
-      + '7TrswT6/ss+lK19oW8Uec31+ZZ9Ll67DHuxzaaBGaqJmaqHWrsMe7PMr+1y68oW21Q/3uM31+Y19Ll26bveQ3qmBGqmJmqmFWrtu'
-      + '99DZR9ftHtKVL7StYo+5Pr+xz6VL12EP9rk0UCM1UTO1UGvXYQ/2+Y19Ll35Qtsq9pjr8xv7XLp0HfZgn0sDNVITNVMLtXYd9mCf'
-      + '39jn0pUvtK1ij7k+v7HPpUvXYQ/2uTRQIzVRM7VQa9dhD/b5jX0uXflC2yr2mOvzG/tcunQd9mCfSwM1UhM1Uwu1dh32YJ/f2OfS'
-      + 'lS+0rWKPuT6/sc+lS9dhD/a5NFAjNVEztVBr12EP9vmNfS5d+ULbKvaY6/Mb+1y6dB32YJ9LAzVSEzVTC7V2HfZgn9/Y59KVL7St'
-      + 'Yo+5Pr+xz6VL12EP9rk0UCM1UTO1UGvXYQ/2+Y19Ll35Qtsq9pjr8xv7XLp0HfZgn0sDNVITNVMLtXYd9mCf39jn0pUvtK1ij7k+'
-      + 'v7HPpUvXYQ/2uTRQIzVRM7VQa9dhD/b5jX0uXflC2+oHexw+merz98c+2IO6dN3sQb1TAzVSEzVTC7V23ezBs4+umz2oK19oW8Ue'
-      + 'U33+/hj2UJ93HfZQn1MDNVITNVMLtXYd9lCfdx32UJ/zhbbVH/d499fvvnj16u2fvXz78vuzn7376797+eXrd399/ebr7158+uaX'
-      + 'X7+bZP/Rh//wxdu/++bVTz/68vV3b989/D9/++oX33/v/sn7f4HvT//izbdf/fLLl7ufffRPf//y689ffPHbX/+HT//Vzz9/99d/'
-      + '/7u/+ej7L74f+/5vtl/C3Je57n+yfvhl/vzlV//q57/99f/zL38ZH9B337/0zcvPXz1efvv563cfwpevfvHuM/jkX3//JwB/+7tv'
-      + 'o7/7m7dvvvnxf/7Vm7fvvgn/+HdfvHr52at3n/q77wK/ePPm7e/+58c/vvsXr97+8psXb759/errt++/xHf/Ri+//uy7T19+8+qH'
-      + 'cX715tu/fj/Mz/5/UEsDBBQAAAAIADVJmV0gPKNvjQUAAGYPAAAYAAAAeGwvd29ya3NoZWV0cy9zaGVldDIueG1slZfNbttGEMfv'
-      + 'fYqBLm5RWZTkbzt2GtONFdQWgtp1gV4KiqRJwuRSIZeSfAyMIiiCoDbaomiDAnGFIEBSI2kboKh06IGC34Nv0pldUrEVWlJ9sEju'
-      + 'zu7/NzO7s3vrdsdzoWUGoeOz9ZlKqTwDJtN9w2HW+swX+3dnl2dub3xwq7Pa9oOj0DZNDmjBwtXOesHmvLmqKKFum54WlvymybDt'
-      + '0A88jeNrYClhMzA1Q5h5rlItlxcVT3NYYQMHFF8PHLMdXnuD0Pbb24Fj7DjMDNcL5QLQ1A3fP6LmewZ9UjZuKbkj3BWT3w/AMA+1'
-      + 'yOWf++2a6Vg2Xy9UFsiss6r7bpj+gucwbCiAp3XEb9sxuL1eqK4UwHYMw2Rifj0Kue99Kdsqw1GkdTW1rg6tK+WFCebKOxVC9ZbG'
-      + 'NXoJ/DYEQggJJhXSdoggHKdTnzvYKRRQgA0hD0RTa6N2+Trp/1Lfhq2k97IO9VrS+/0+bN2p12AvfqjWYDf+oQ579+o1UtGSWoaj'
-      + 'bg5HlSpR0BVd1SvTV2XH1BnC9sqn90znUqTyOKQ5OcDSCNJ+cPkm6f/KrFzFNxip8bluA7OT3kXzmt170uZTacvjpM2LWaqVkVl2'
-      + '4y6ESf+sCLWk/wR4/JLlikzNqyPmm0nvNYdGlPR/1kuQDQZHdvyWWcCD+B9mrYFBP6DbSf817GjcYVkHI+k9j4rSxvaT3t86lOBr'
-      + '+Bhm4ZPSeOiFaaAXpOq5EdV1K352DKHD7FzW1Gp+1EqEAgxD8TzlGP8yyfQ863mzhrEGLOn9GwnUb6Hh4AsHNjjximkgRd8SfJb6'
-      + 'J+n/gf965z6woaQJ3IvTcC+O49bR6c1c8MWx4EKiwu34nFkKQcHgLOm9OKaf/osSqPFfwBH8JI23RPq0o5vuBKalaZiW8plUVd0q'
-      + 'wt7gdD8XaSkfaXCKqUq6HzObshCR4GBwwqCR9LpMtJyA5VDCiuQsS9YIQ4cfEZ0HGrho52AqOwh8ziiar+DQcU3K7nN9AvPyNMzL'
-      + '+cyD00ucr4Xqi6BSNFGd5uTyL48N6eAs7lEe4qoHdWcTWvEzmR5iwBLURTY3kv53CIx+YNYqqPblGw2advybsCniivZk9/HAK9MA'
-      + 'r+QD7wcyRJR8+Zwr+Zwq5uMTjOephtb0rGeLtm6JNSq+lbADBTxlBE/0yNLjivEExEp5GkbqlQdZE/LQsRdgoQ49v7yV80H3KEs5'
-      + '5uZDhgsvOqaIHtQHp/BhC8czkv5zmCvT30cl2M/FlM1rWb63kt4rWghUubq6XAuT8CtT4Vfy8Xdxhm8YTdTrevnslf/HXszKTEtA'
-      + '8DQB3nn4JleUJ4FWpwKt5oNuo9KnDi66C2YX4SvN9fNpq/m0NQ1tswMFrc0fIYzwKWVtXKvItC+CHp9j+aH1Ogyne/kmgsBBT1m0'
-      + 'j6Ac0bNpU6LY0TE6gfYCEjfJF3NT+WLuht1bHHKwBHYdcG86e2TGN2xiYt814j8RpSqqqQPymL+LDhEltSh5Sx037ABG/HtHVGjc'
-      + 'GNIhRJECBdS9Azq0YP60zQYcLNIG2aUdkcofdeWTvDHVWawyn++NK7VFRvipLsoLqc/3zPwNOZL0H4laTLl99G5U6SV5LCumBZri'
-      + 'TEtiTaQ/rg+eJlKMxxI36f/kXBfTwZBJZ7BJzpjqjFZJj1uj9wA8WnZ9WpgXPJ89tVscdaKUT6muyXIsgjg4kxuEQTXdxedHEXhZ'
-      + 'gojcg22H16IGLpe3YjlRAVRFkZD5+SCisFAteBCJUwKVi8f5PlBG7kWeGVimarryyjR8g8A8JBesbmaXjusdm5pl7mqB5bAQXPMQ'
-      + 'OcslclQg3ShfuN/MHhs+Ry9nbzbeXM1A3OAOfZ/LRyUbd8/kURP8wDEZxzM5Xp4LrsaMUNeaZipmeGPe+A9QSwMEFAAAAAAANUmZ'
-      + 'XTCaw/ooAQAAKAEAAAsAAABfcmVscy8ucmVsc++7vzw/eG1sIHZlcnNpb249IjEuMCIgZW5jb2Rpbmc9InV0Zi04Ij8+PFJlbGF0'
-      + 'aW9uc2hpcHMgeG1sbnM9Imh0dHA6Ly9zY2hlbWFzLm9wZW54bWxmb3JtYXRzLm9yZy9wYWNrYWdlLzIwMDYvcmVsYXRpb25zaGlw'
-      + 'cyI+PFJlbGF0aW9uc2hpcCBUeXBlPSJodHRwOi8vc2NoZW1hcy5vcGVueG1sZm9ybWF0cy5vcmcvb2ZmaWNlRG9jdW1lbnQvMjAw'
-      + 'Ni9yZWxhdGlvbnNoaXBzL29mZmljZURvY3VtZW50IiBUYXJnZXQ9Ii94bC93b3JrYm9vay54bWwiIElkPSJSZDY0MjkxNWRkODE0'
-      + 'NDc3ZCIgLz48L1JlbGF0aW9uc2hpcHM+UEsDBBQAAAAIADVJmV1PHewIIAEAAJEDAAAaAAAAeGwvX3JlbHMvd29ya2Jvb2sueG1s'
-      + 'LnJlbHPNk0FuwyAQRa+C2DcYTDCu4mTTTbdpLkBhsK3YxgLSJmfrokfqFUqbqrKrLrqx1A2IP8zXm494e3nd7M59h57Ah9YNFaar'
-      + 'DCMYtDPtUFf4FO2NxLvtZg+diulGaNoxoNQyhAo3MY63hATdQK/Cyo0wpIp1vlcxHX1NRqWPqgbCskwQP/XAc090uIzwF0dnbavh'
-      + 'zulTD0P8xZiEeOkgYHRQvoZYYXLuvrRV8sLo3lR4X1jK81zkQoqcU8kxIosBxdQLc55P6brSCdXaGL5mXDLFFWcMlqQKjfJgHqJP'
-      + 'D/0zrWlpiifXwEvQGdicy0ezJN6z88fQAMQ52rf8MUDapulBSYWlylhhKNel+gd4bIInhco0LwrLlOZaX9Mjs4+1fQdQSwMEFAAA'
-      + 'AAgANUmZXaE7z04aAQAA3AMAABMAAABbQ29udGVudF9UeXBlc10ueG1stVNLTsMwEL1K5C2qnXaBEErSBbAFJLiA5UwSq/7JMy3p'
-      + '2VhwJK6A66IKEFJUtd14ZHvez5/P949qOVpTbCCi9q5mc16yApzyrXZ9zdbUzW7YsqletwGwSK0OazYQhVshUA1gJXIfwKWdzkcr'
-      + 'KU1jL4JUK9mDWJTltVDeETia0Y6DNdU9dHJtqHgY0/JeNsFZcbfv20nVTIZgtJKUtsXGtX9EZr7rtILWq7VNEI4hgmxxACBreK7c'
-      + 'Su2uMrH4VzOCweNEv1PxhMw9OOiAB4mndIhRt1A8y0iP0iY+MRqBtDWA/MwJM+mUNKX7gf04P9lAppkMO8gI7QvF9HrOnvkn95SR'
-      + 'Nx9XGYgil9Pz/zZz4D/WyOLiRkT+q80XUEsBAhQDFAAAAAgANUmZXXR0I0lcAQAAiQIAAA8AAAAAAAAAAAAAAKSBAAAAAHhsL3dv'
-      + 'cmtib29rLnhtbFBLAQIUAxQAAAAIADVJmV3TAGXxywIAAD0dAAANAAAAAAAAAAAAAACkgYkBAAB4bC9zdHlsZXMueG1sUEsBAhQD'
-      + 'FAAAAAgANUmZXeQnJ+0GAwAA4g0AABMAAAAAAAAAAAAAAKSBfwQAAHhsL3RoZW1lL3RoZW1lMS54bWxQSwECFAMUAAAACAA1SZld'
-      + 'DR656GcAAABzAAAAFAAAAAAAAAAAAAAApIG2BwAAeGwvc2hhcmVkU3RyaW5ncy54bWxQSwECFAMUAAAACAA1SZldJB/zwccvAABH'
-      + '2AEAGAAAAAAAAAAAAAAApIFPCAAAeGwvd29ya3NoZWV0cy9zaGVldDEueG1sUEsBAhQDFAAAAAgANUmZXSA8o2+NBQAAZg8AABgA'
-      + 'AAAAAAAAAAAAAKSBTDgAAHhsL3dvcmtzaGVldHMvc2hlZXQyLnhtbFBLAQIUAxQAAAAAADVJmV0wmsP6KAEAACgBAAALAAAAAAAA'
-      + 'AAAAAACkgQ8+AABfcmVscy8ucmVsc1BLAQIUAxQAAAAIADVJmV1PHewIIAEAAJEDAAAaAAAAAAAAAAAAAACkgWA/AAB4bC9fcmVs'
-      + 'cy93b3JrYm9vay54bWwucmVsc1BLAQIUAxQAAAAIADVJmV2hO89OGgEAANwDAAATAAAAAAAAAAAAAACkgbhAAABbQ29udGVudF9U'
-      + 'eXBlc10ueG1sUEsFBgAAAAAJAAkASQIAAANCAAAAAA==';
+      
+      
+      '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'
+      + 'NltS3hD2gClH3VjUqVIBtoUIoQkncyknIUxWa67XPP1oQXf59yKum99qbQEtBJLdBdPR/KJlULNU6BpK3NE6vNmEjo5uqGN2pA51'
+      + 'J0cL8a13CwneFGJo5aGEAVSeFs68tl0RIYrjsmB1gl5ZT1LiYD51R/ZHt/aIEosMxbjJa04pmWq2rgtPUGRNiucfVhIEE0LKrTpH'
+      + 'kY2xHVDWn4F9ye81d/dfZrHlQt4hkVU4dak9Z5lGE5jOJ9DY5c6cj8YY7iFOEhzJiZVuei9kneXg5Y+iy0mxk5g/ZPEebOiO/0Zx'
+      + 'CB3PckwIYiJkUwAQE961z/g9o1tHdJuh2sl7D22FV+OWUxOr5Ayl9+e14k26Pslx9e+ogWtN2a03/SSe4XwMtHNJ84/Af6+nVlZ5'
+      + '6mNT16HLmzTa2YS82ZmMtuvKzzPUYcuWHtu8jqnZ4I9Us3L1F1BLAwQUAAAACACAUpldDR656GUAAABzAAAAFAAAAHhsL3NoYXJl'
+      + 'ZFN0cmluZ3MueG1sBcFRCsMgDADQq0j+Z9w+xpDankXatAomFpMNj7/3lm1ycz8aWrskePoAjmTvR5UrwdfOxwe2dZlR1dzkJhpn'
+      + 'gmJ2R0TdC3FW32+Sye3sg7Op7+NCvQflQwuRccNXCG/kXAUcrn9QSwMEFAAAAAgAgFKZXS7UsXUKMAAAGusBABgAAAB4bC93b3Jr'
+      + 'c2hlZXRzL3NoZWV0MS54bWyd3cuOXdl2HuhXCbDtUt5vB8pjuGKueVlTcWKiZLiA6lGZzCQhJplFxrmo+gXDMAxIbXdKZbhjwHDD'
+      + 'PWUzhXqPfJPCisy5UnvsT6l5To/8OPYIcv8kgfFHxN5//q//8M3Lm989e/P2xetXnz9578/efXLz7NUXr7988errz5/89uGr/+XT'
+      + 'J//613/+h1/9/vWbv377/Nmzh5s/fPPy1dtf/eHzJ88fHr791TvvvP3i+bNvnr79s9ffPnv1h29efvX6zTdPH97+2es3X7/z9ts3'
+      + 'z55++fiwb16+8/677378zjdPX7x6cix81H/34tnv31787Obt89e/L29efPkXL149e/v5k/ee3Bwf+q9ev/7r45fbl58/effx8d8+'
+      + 'ffXs5m/+8tuXLx4epx5ef/sXz756uH328uXnT/7N+09unn7x8OJ3z8bTV88+f/JXrx8eXn9z/PqTm7cPTx+eff7kqzev/69nr57c'
+      + 'vPPrP3/nn3z8y5/9/HvLj3+s8ebmy2dfPf3ty4f/7fXv67MXXz8/PvhHj1v+8KsvXr98fMAXr1/efPPieDqf3Hzz9A8//iFefPnw'
+      + '/PMn73345Ob5iy+/fPbq+HPcfPHbtw+vv/nff/q1n9f8+PD3f3r4++fD3//0j3j4Bz89/IOfP/pHf8TDP/zp4R/+/PA/5qN/9NPD'
+      + 'Pzof/sHHf8TDP/7p4R///NE/+yMe/slPD//kT/vNf/rTwz89H/7hu3/Ewz/76eGf/fzRP/kjHv7eu/Pvzbs/J//eH7Pg/Iv33p+W'
+      + '/Xvzr97xgz9pwfzLd/zgT3oO5l+/4wd/0u9g/gU8fvAnLZh/BY8fzBT+xT/COz//N/D4/0Z6+vD0+Mmb17+/efM4dPyX8cH54PM/'
+      + 'kcf/1L44Zv7Ne09u3j7+1X34/MnbhzePv/K7X999/19u3v7w3d8dH+J3P36g8yH/648P+TQ8pP7w3X+6efj+v73SY279mN98/f3/'
+      + '8zc3b1+8eq4HJT/oL3/47u9ubm9vkx6z+TH/+Lc/fPcfn9588fyH7/7DzcsX3/+3VzfPf/ju32tD/mc+6j/+7b+9Gc9/+O6/3jz/'
+      + '7d/4N1x+4aG33//9zavn3/+/fHrqP/e7/v/+/tXN73747j/qQc0Puv3hH/7rtzf/+HdPX+hBux/Un3//P5/ePDznY/ovhffF8eH0'
+      + 'qL/wo/7tmx/+4e9ffX3z8Pz7v+dHu/vn/3p9cfPt8+//+83XP3z3d1/oob/xQ+9e/PDd//3q5usXP/zDf/lGj7v348qLH777zy9u'
+      + 'Hr7/7457/Piwz8LD/o+nL19fjL/z+C/yn/zDfP/Hf5jHv/V//h/m+4/Lj/8E3vn5n57wVpiEmzALi7AKm3AX9p/w03+Kf6HJu5/w'
+      + 's3+KvxHe6+HjAq+e/Q9Wnv0P9OwLb4VJuAmzsAirsAl3Yf9Az74m7z7Qsy+818PHB7/47H+48ux/qGdfeCtMwk2YhUVYhU24C/uH'
+      + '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'
+      + 'fzA55uP+gEtGYOSz1h8cY8rH/QE5mTdzNhdzNTfzbu4nx3zcH0yO+bg/4JIRGPms9QfHmPJxf0BO5s2czcVczc28m/vJMR/3B5Nj'
+      + 'Pu4PuGQERj5r/cExpnzcH5CTeTNnczFXczPv5n5yzMf9weSYj/sDLhmBr/L54N2l/uBx7Dof8605mTdzNhdzNTfzbu4nX+bj6buT'
+      + 'L/Mx33vJCIx8lvqDxzHlw/7AnMybOZuLuZqbeTf3k2M+7A9OjvmwP/CSEXjm884ffvX2+bNnD+npw9Nj+MunD0//3dOXL758+vDi'
+      + '9au3N1+8/u2rh8+fvP/k+hdvHv7m22efP3n54u3Dk5u3/+ebZ18d/wX86vFPcUx/9frNN799+fS9Xz/5x799+urrm+c/fPefvvhX'
+      + 'v/n6+Q/f/Ycff/Lk+PDn2PGTy4+w9jHv3//V4x/68mP+5uk3/+o3P3z3P/7lj3FFb49N3z79+tnd0zdfv3j19ubls68ePn/y7p8d'
+      + 'b2H+5se/sz/+5OH1t/OHf/X64eH1N/Nnz589/fLZm8+fvPvk5qvXrx9++uFjHMfiv3z28Ntvb16/efHs1cPjh/z8ycunr758+8XT'
+      + 'b5/NeH7/+s1fP0bz6/8fUEsDBBQAAAAIAIBSmV06SxlwkQUAAG8PAAAYAAAAeGwvd29ya3NoZWV0cy9zaGVldDIueG1slZdbb9s2'
+      + 'FMe/yoGeNsyRL7kndbrG2eKiiVEsQQbsZZAlWSIiUa5E+fJYBENRBMFibMOwFQPqGUWBdEG7rcAw6aEPMvI9+E2GQ0q5uErs+cWi'
+      + 'xEP+f+cc8pD37vdcBzqmHxCPVpWyWlLApLpnEGpVlZC15laU+xv3emtdzz8MbNNk0HMdGqz1qorNWHutWAx023S1QPXaJu25Tsvz'
+      + 'XY0FqudbxaDtm5ohzFynWCmVloquRqiCA4q3B8TsBjdaENhed9snxg6hZlBVSgrg1E3PO8TPDw3xqrhxr5g7xJdi9sc+GGZLCx32'
+      + 'ldetm8SyWVUpLwq73pruOcJA9xxwCVIr4Go98d8lBrOrSmVVAZsYhknFdHoYMM/9Wn4rXw0jzSupeeXSvFxanGZfvNIhhG9pTMOG'
+      + '73XBF51QM+qQxpcUwnk69nlQViCQXKyqBMwXnzob9Yu3PP61sQ1bPDprQKPOoz8ew9aDRh32kqe1OuwmPzZg72Gjjio6UsvlqJtX'
+      + 'o0qZvte9Jqxybf6K7Jn5Q1hff/eR8XxKVbqLal6OsDxBte9fvOPxb9TKFX2LUS0Z6jZQm0fn7Rt2H0lbSKWt3CVtQcxSKU/MspuM'
+      + 'IODxoAB1Hp8AS85orsjUvDJhvsmjtwyaIY9/0VXIBoNDO3lPLWB+8i+11sHAP9BtHr+FHY0RmnUwePQqLEgb2+PRPzqo8C18BnPw'
+      + 'uXo39OIs0ItS9fyE6oaVvOxDQKidy5paLUxaiVCAYRRdt9jv9/uZZHyec905w1gHyqMPoUB9Dk3Cow8M6PjILaSBFH1VeJT6h8d/'
+      + 'AuPR0AN6KWkK99Is3Et3ces8etXOBV+6E1xILDI7GVKriFAwHvDodR//4tcq1JK/gdk8PkrjLZG+6OmmM4VpeRam5XymWq22VYC9'
+      + '8el+LtJyPtL4NBkJ3cfUxiwcUgsOxkcUmjwaUfHlCCyCCSuSsyRZQxUeER4fucB8DRweDQkc2gSMZEgxmm+gRRwTs3uoT2FemYV5'
+      + 'JZ95fHoxpNDh8XEBahhNGA80ksu/cmdIx4MkwjxMzijUdjahk7yU6SEGVKEhsrnJ4++B+TweUGsNavbFOw3advK7sCnAjoaZoJEp'
+      + 'wKuzAK/mA+/7MkSYfPmcq/mcNZvHJxTGpxq1AJ/1bNE2LLFGxTsVxqcY8JQRXNEjS49rxlMQy6VZGLFXHiRuwDo69hwsHg/0/ApX'
+      + 'ygfdwyxlhMdPKVAr7GNEDxrjU/ikk5yDweNXMF/C36cq7Odiys/rWb53ePQGFwJWrpEu18I0/PJM+OV8/F3C4+8oThSN3Hz28v9j'
+      + 'L2RlpiMgWJoAVx6+zRWlaaCVmUAr+aDbhMcvCLDknNoF+EZzvHzaSj5tXSPAsgMFrs2fIAiplbE2b1Rk3BdBT4ZAxXq9DKdz8S4E'
+      + 'nyRn6B0hR/Rs25godtinttgLUNw0X8zP5Iv5W3ZvcchhPBoRcG47e2TGt2xiYt81kr+oBRVRTQnI0/5u8p6KklqQvGrPCXrg8/gH'
+      + 'Iir0CYV0CFGkoAi1vQM8tJxR6JpNOFjCDXKEOyKWP+zKpnljprMY9srzxrXaIiP8QhflBdXne2bhlhzh8TNRizG3D69GlV6Sx7JC'
+      + 'WqAxzrgk1kX6n+i4yYpESoYeODz+mdwU00uGunQGneaMmc5o2AsZJq8Cmzwaebgwz1k+e2q3NOlEKR9TXZPlWARxPJAbhIE13SE8'
+      + 'fhaCmyWIyD3YJqweNkEX9oc2FkCsH8/T/HwSYliwFjwJxSkBy8Vxvg+yG152NXJN3zJrpiNvTZct8M0WumANby7y1nGzZ1uzzF3N'
+      + 'twgNwDFbrKqUVPSUL/0oG8xrZ49NjzHPzVq2qRmmL65xLc9j6aO48eDAeyYL2+D5xKRMY+IS7WjUCHStbWZyLu/OG/8BUEsDBBQA'
+      + 'AAAAAIBSmV3RvllPKAEAACgBAAALAAAAX3JlbHMvLnJlbHPvu788P3htbCB2ZXJzaW9uPSIxLjAiIGVuY29kaW5nPSJ1dGYtOCI/'
+      + 'PjxSZWxhdGlvbnNoaXBzIHhtbG5zPSJodHRwOi8vc2NoZW1hcy5vcGVueG1sZm9ybWF0cy5vcmcvcGFja2FnZS8yMDA2L3JlbGF0'
+      + 'aW9uc2hpcHMiPjxSZWxhdGlvbnNoaXAgVHlwZT0iaHR0cDovL3NjaGVtYXMub3BlbnhtbGZvcm1hdHMub3JnL29mZmljZURvY3Vt'
+      + 'ZW50LzIwMDYvcmVsYXRpb25zaGlwcy9vZmZpY2VEb2N1bWVudCIgVGFyZ2V0PSIveGwvd29ya2Jvb2sueG1sIiBJZD0iUjMwOTQ2'
+      + 'N2I5YjNiNDQzOGIiIC8+PC9SZWxhdGlvbnNoaXBzPlBLAwQUAAAACACAUpldl4TjTCIBAACRAwAAGgAAAHhsL19yZWxzL3dvcmti'
+      + 'b29rLnhtbC5yZWxzzdM9TsMwHAXwq0TeiZ3YsQNq2oWFtfQCjvN3EtUfke1CejYGjsQVEBShBDGwVGLx8Cw9/fwkv728bnazNdkT'
+      + 'hDh616AiJygDp3w3ur5Bp6RvarTbbvZgZBq9i8M4xWy2xsUGDSlNdxhHNYCVMfcTuNka7YOVKeY+9HiS6ih7wCUhHIdlB1p3Zofz'
+      + 'BH9p9FqPCu69Ollw6ZdiHNPZQETZQYYeUoPwbL6yfLYGZQ9dg/aaKFHzWrWal6yiEmX4aqA0gIW15zO6nMVCxVsiVFfxilLCuBTX'
+      + 'VMVBBugeUxhd/3Ot5dWCRwpOb0GQ24IxVpdX5T37cIwDQFrTvuOPBwCk5XqkoGWpW95VQjFOyT/glQseVYTXQnStrjgr2st6ePWx'
+      + 'tu9QSwMEFAAAAAgAgFKZXaE7z04bAQAA3AMAABMAAABbQ29udGVudF9UeXBlc10ueG1stZNBTsMwEEWvEnmLYrddIISSdgFsAQku'
+      + 'YDmTxKo9tjyTkp6NBUfiCqguqgAhRVXbjWczfu//xXy+f1Sr0btiA4lswFrM5UwUgCY0FrtaDNyWN2K1rF63EagYvUOqRc8cb5Ui'
+      + '04PXJEMEHL1rQ/KaSYbUqajNWnegFrPZtTIBGZBL3jHEsrqHVg+Oi4eRAffa0TtR3O33dqpa6BidNZptQLXB5o+kDG1rDTTBDB6Q'
+      + 'JcUEuqEegL2TeUqvLV5lsPrXmcDRcdLvVjKByzvU20gHxdMGUrINFM868aP2UAs1OkW8dUDyzA0zdErNPXjYv/OTA2TMZNleJ2he'
+      + 'OFnszt75J3sqyFtI6/yRVB6n9/8d5sA/Nsji4kFUvtXlF1BLAQIUAxQAAAAIAIBSmV2Tv/cLWAEAAIsCAAAPAAAAAAAAAAAAAACk'
+      + 'gQAAAAB4bC93b3JrYm9vay54bWxQSwECFAMUAAAACACAUpldeGp1pNUCAADSHwAADQAAAAAAAAAAAAAApIGFAQAAeGwvc3R5bGVz'
+      + 'LnhtbFBLAQIUAxQAAAAIAIBSmV3kJyftDQMAAOINAAATAAAAAAAAAAAAAACkgYUEAAB4bC90aGVtZS90aGVtZTEueG1sUEsBAhQD'
+      + 'FAAAAAgAgFKZXQ0euehlAAAAcwAAABQAAAAAAAAAAAAAAKSBwwcAAHhsL3NoYXJlZFN0cmluZ3MueG1sUEsBAhQDFAAAAAgAgFKZ'
+      + 'XS7UsXUKMAAAGusBABgAAAAAAAAAAAAAAKSBWggAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFBLAQIUAxQAAAAIAIBSmV06Sxlw'
+      + 'kQUAAG8PAAAYAAAAAAAAAAAAAACkgZo4AAB4bC93b3Jrc2hlZXRzL3NoZWV0Mi54bWxQSwECFAMUAAAAAACAUpld0b5ZTygBAAAo'
+      + 'AQAACwAAAAAAAAAAAAAApIFhPgAAX3JlbHMvLnJlbHNQSwECFAMUAAAACACAUpldl4TjTCIBAACRAwAAGgAAAAAAAAAAAAAApIGy'
+      + 'PwAAeGwvX3JlbHMvd29ya2Jvb2sueG1sLnJlbHNQSwECFAMUAAAACACAUpldoTvPThsBAADcAwAAEwAAAAAAAAAAAAAApIEMQQAA'
+      + 'W0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAACQAJAEkCAABYQgAAAAA=';
     function downloadStudentSampleCSV() {
       if(!guard('admin'))return;
       let url,anchor;
       try {
         const raw=atob(STUDENT_SAMPLE_XLSX_BASE64);
         const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
-        if(bytes.length!==17506||bytes[0]!==0x50||bytes[1]!==0x4b||bytes[2]!==0x03||bytes[3]!==0x04)throw Error('File mẫu Excel không hợp lệ.');
+        if(bytes.length!==17591||bytes[0]!==0x50||bytes[1]!==0x4b||bytes[2]!==0x03||bytes[3]!==0x04)throw Error('File mẫu Excel không hợp lệ.');
         const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
         url=URL.createObjectURL(blob);
         anchor=document.createElement('a');
@@ -1026,7 +1144,8 @@ const THEME_KEY='vvn_theme_v6';
 
     function configureStudentExcelUI(){
       const setLabel=(el,label)=>{if(!el)return;const text=[...el.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());if(text)text.textContent=' '+label+' ';};
-      setLabel(document.querySelector('button[onclick="downloadStudentSampleCSV()"]'),'File mẫu Excel');
+      const sampleButton=document.querySelector('button[onclick="downloadStudentSampleCSV()"]');
+      setLabel(sampleButton,'File mẫu Excel');
       const exportLabels={exportStudentsCSV:'Xuất Excel',exportAttendanceCSV:'Xuất điểm danh Excel',exportTuitionCSV:'Xuất Excel học phí',exportLedgerCSV:'Xuất Excel sổ quỹ',exportAuditCSV:'Xuất nhật ký Excel'};
       for(const [fn,label] of Object.entries(exportLabels))setLabel(document.querySelector('button[onclick="'+fn+'()"]'),label);
       const upload=document.querySelector('input[onchange="importStudentsCSV(event)"]');
@@ -1049,7 +1168,7 @@ const THEME_KEY='vvn_theme_v6';
     function openStudentModal(stuId = '') {
       if(!guard('admin'))return;
       const s = stuId ? appData.students.find(x => x.id === stuId) : null;
-      document.getElementById('studentModalTitle').textContent = s ? 'Cập nhật học sinh' : 'Thêm học sinh mới';
+      document.getElementById('studentModalTitle').textContent = s ? 'Cập nhật môn sinh' : 'Thêm môn sinh mới';
       document.getElementById('stuEditId').value = s?.id || '';
       document.getElementById('stuCode').value = s?.studentCode || nextCode();
       document.getElementById('stuName').value = s?.name || '';
@@ -1120,8 +1239,8 @@ const THEME_KEY='vvn_theme_v6';
         
       };
       if(obj.birthYear&&(!/^(19|20)\d{2}$/.test(obj.birthYear)||obj.birthYear>dateVN().slice(0,4)))return showToast('Năm sinh không hợp lệ.','error');
-      if (!obj.name || !obj.studentCode) return showToast('Cần nhập họ tên và mã học sinh.', 'error');
-      if(appData.students.some(x=>x.id!==id&&normalizeVN(x.studentCode)===normalizeVN(obj.studentCode))) return showToast('Mã học sinh đã tồn tại.', 'error');
+      if (!obj.name || !obj.studentCode) return showToast('Cần nhập họ tên và mã môn sinh.', 'error');
+      if(appData.students.some(x=>x.id!==id&&normalizeVN(x.studentCode)===normalizeVN(obj.studentCode))) return showToast('Mã môn sinh đã tồn tại.', 'error');
       if(obj.discount>obj.baseFee) return showToast('Miễn giảm không được vượt học phí gốc.', 'error');
       const password=document.getElementById('stuPasswordInput').value;
       if(password&&!validPassword(password))return showToast('Mật khẩu tạm cần từ 12 ký tự.','error');
@@ -1159,7 +1278,7 @@ const THEME_KEY='vvn_theme_v6';
       const hasAttendance=Object.values(appData.attendance||{}).some(rows=>Object.values(rows[stuId]||{}).some(Boolean));
       const hasTuition=Object.values(appData.tuition||{}).some(rows=>Object.hasOwn(rows,stuId));
       if(hasAttendance||hasTuition)return showToast('Không thể xóa môn sinh đã có lịch sử điểm danh hoặc học phí. Hãy chuyển sang Nghỉ học.','warning');
-      if(!confirm('XÓA VĨNH VIỄN môn sinh '+st.name+' ('+st.studentCode+')? Hồ sơ sẽ bị xóa khỏi danh sách và tài khoản học sinh liên quan sẽ bị khóa. Thao tác này không thể hoàn tác trực tiếp.'))return;
+      if(!confirm('XÓA VĨNH VIỄN môn sinh '+st.name+' ('+st.studentCode+')? Hồ sơ sẽ bị xóa khỏi danh sách và tài khoản môn sinh liên quan sẽ bị khóa. Thao tác này không thể hoàn tác trực tiếp.'))return;
       setBusy(true);
       try{
         acceptSnapshot(await api('student_delete',{studentId:stuId,revision}));
@@ -1239,7 +1358,7 @@ const THEME_KEY='vvn_theme_v6';
       const day=document.getElementById('attDaySelect');const prev=day.value;day.innerHTML='<option value="">Chọn buổi</option>'+sessions.filter(x=>x.key<=dateVN()).map(x=>`<option value="${x.key}">${x.dayLabel} ${x.dateLabel}</option>`).join('');day.value=sessions.some(x=>x.key===prev&&x.key<=dateVN())?prev:'';
 
       document.getElementById('attendanceHeadRow').innerHTML =
-        `<th class="px-3 py-3 min-w-[160px] sticky left-0 bg-vvnBlue z-10">Học sinh</th>` +
+        `<th class="px-3 py-3 min-w-[160px] sticky left-0 bg-vvnBlue z-10">Môn sinh</th>` +
         sessions.map(s => `<th class="px-2 py-2 text-center whitespace-nowrap leading-tight min-w-[46px]"><div class="text-vvnYellow text-[11px] font-extrabold">${s.dayLabel}</div><div class="text-[10px] font-semibold text-blue-100">${s.dateLabel}</div></th>`).join('') +
         `<th class="px-3 py-3 text-center whitespace-nowrap">% Vắng</th>`;
 
@@ -1259,7 +1378,7 @@ const THEME_KEY='vvn_theme_v6';
           ${cells}
           <td class="px-3 py-2 text-center font-extrabold ${rate >= 50 ? 'text-rose-600' : 'text-emerald-600'}">${rate}%</td>
         </tr>`;
-      }).join('') || `<tr><td colspan="${sessions.length + 2}" class="p-6 text-center text-slate-500">Không có học sinh nào trong CLB đã chọn.</td></tr>`;
+      }).join('') || `<tr><td colspan="${sessions.length + 2}" class="p-6 text-center text-slate-500">Không có môn sinh nào trong CLB đã chọn.</td></tr>`;
     }
 
     async function cycleAttendance(stuId, dateKey) {
@@ -1507,7 +1626,7 @@ const THEME_KEY='vvn_theme_v6';
     function buildReceiptMessage(s, monthStr, tInfo) {
       return [
         tInfo.paid ? 'PHIẾU THU HỌC PHÍ VOVINAM' : 'THÔNG BÁO HỌC PHÍ VOVINAM',
-        `Học sinh: ${s.name} (${s.studentCode || ''})`,
+        `Môn sinh: ${s.name} (${s.studentCode || ''})`,
         `CLB: ${s.clb} | Đai: ${s.belt}`,
         `Tháng: ${formatMonthDisplay(monthStr)}`,
         `Số tiền: ${formatVND(tInfo.amount ?? s.baseFee)}`,
@@ -1570,7 +1689,7 @@ const THEME_KEY='vvn_theme_v6';
       const { s, monthStr, tInfo } = currentReceiptCtx;
       const zaloUrl = getZaloUrl(s.zaloPhone);
       copyText(buildReceiptMessage(s, monthStr, tInfo), 'nội dung phiếu thu');
-      if (!zaloUrl) { showToast('Học sinh chưa có SĐT hoặc link Zalo!', 'warning'); return; }
+      if (!zaloUrl) { showToast('Môn sinh chưa có SĐT hoặc link Zalo!', 'warning'); return; }
       window.open(zaloUrl, '_blank', 'noopener');
     }
 
@@ -1720,7 +1839,7 @@ const THEME_KEY='vvn_theme_v6';
         box.innerHTML = '<span class="text-[11px] text-slate-400">Chưa có ảnh QR</span>';
       } else {
         box.innerHTML = `<img src="${safeImage(b.qrImage)}" class="w-full h-full ${visible ? '' : 'opacity-30'}" style="object-fit:${b.qrFit==='cover'?'cover':'contain'};transform:scale(${Math.min(200,Math.max(50,money(b.qrScale,100)))/100})" />` +
-          (visible ? '' : '<span class="absolute text-[10px] font-bold bg-slate-800 text-white px-2 py-0.5 rounded">Đã ẩn trên trang Học sinh</span>');
+          (visible ? '' : '<span class="absolute text-[10px] font-bold bg-slate-800 text-white px-2 py-0.5 rounded">Đã ẩn trên trang Môn sinh</span>');
       }
     }
 
@@ -1844,7 +1963,9 @@ const THEME_KEY='vvn_theme_v6';
     window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
     window.addEventListener('DOMContentLoaded',async()=>{
       try{if(localStorage.getItem(THEME_KEY)==='dark')document.documentElement.classList.add('dark');}catch{}
+      normalizeStudentTerminology();
       configureStudentExcelUI();
+      configureStudentSelectionUI();
       document.getElementById('globalMonthPicker').value=currentMonthVN();
       document.getElementById('stuDob').max=dateVN();document.getElementById('stuBeltDate').max=dateVN();
       renderLogos();switchLoginTab('admin');

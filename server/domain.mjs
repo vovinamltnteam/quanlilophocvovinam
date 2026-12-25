@@ -21,8 +21,8 @@ export function normalizeState(raw) {
   raw=obj(raw);
   const students=arr(raw.students,10000).map(s=>{
     obj(s);
-    const st={id:safeKey(s.id),studentCode:clean(s.studentCode,80,true),name:clean(s.name,160,true),dob:optionalDate(s.dob),gender:clean(s.gender,30),phone:clean(s.phone,30),cccd:clean(s.cccd,30),zaloPhone:clean(s.zaloPhone,200),address:clean(s.address,500),clb:clean(s.clb,150,true),belt:clean(s.belt,80,true),baseFee:num(s.baseFee),discount:num(s.discount),examBatch:clean(s.examBatch,120),beltDate:optionalDate(s.beltDate),status:clean(s.status,30,true)};
-    loginName(st.studentCode);if(!['Đang học','Nghỉ học'].includes(st.status)||st.discount>st.baseFee||st.dob&&st.dob>dateVN()||st.beltDate&&st.beltDate>dateVN())fail('Hồ sơ môn sinh hoặc mức phí không hợp lệ.');return st;
+    const st={id:safeKey(s.id),studentCode:clean(s.studentCode,80,true),name:clean(s.name,160,true),dob:optionalDate(s.dob),birthYear:clean(s.birthYear,4),gender:clean(s.gender,30),phone:clean(s.phone,30),personalPhone:clean(s.personalPhone,30),cccd:clean(s.cccd,30),zaloPhone:clean(s.zaloPhone,200),address:clean(s.address,500),clb:clean(s.clb,150,true),belt:clean(s.belt,80,true),baseFee:num(s.baseFee),discount:num(s.discount),examBatch:clean(s.examBatch,120),beltDate:optionalDate(s.beltDate),status:clean(s.status,30,true)};
+    loginName(st.studentCode);if(st.birthYear&&(!/^(19|20)\d{2}$/.test(st.birthYear)||st.birthYear>dateVN().slice(0,4)||st.dob))fail('Năm sinh không hợp lệ.');if(!['Đang học','Nghỉ học'].includes(st.status)||st.discount>st.baseFee||st.dob&&st.dob>dateVN()||st.beltDate&&st.beltDate>dateVN())fail('Hồ sơ môn sinh hoặc mức phí không hợp lệ.');return st;
   });
   unique(students,'id');unique(students,'studentCode');const ids=new Set(students.map(s=>s.id));
   const attendance=Object.create(null),tuition=Object.create(null);

@@ -492,13 +492,16 @@ const THEME_KEY='vvn_theme_v6';
               <button type="button" onclick="deleteStudent('${s.id}')" title="Chuyển nghỉ học" class="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/30 text-rose-600 transition">
                 <i data-lucide="user-minus" class="w-3.5 h-3.5"></i>
               </button>
+              ${allowed('admin') ? `<button type="button" onclick="permanentlyDeleteStudent('${s.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 dark:hover:bg-red-900/70 text-red-700 dark:text-red-300 transition">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>` : ''}
             </div>
           </td>
         </tr>`;
       }).join('') || '<tr><td colspan="7" class="p-8 text-center text-slate-500">Không tìm thấy môn sinh nào phù hợp.</td></tr>';
 
       document.getElementById('studentCount').textContent= list.length+' / '+appData.students.length+' môn sinh';
-      document.getElementById('studentsGridWrap').innerHTML=list.map(st=>`<article class="bg-white dark:bg-slate-800 p-5 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3"><div class="flex items-center gap-3"><span class="avatar">${esc(st.name.slice(0,1))}</span><div><strong>${esc(st.name)}</strong><p class="text-xs text-slate-500">${esc(st.studentCode)} · ${esc(st.belt)}</p></div></div><p class="text-sm">${esc(st.clb)} • ${formatVND(st.baseFee)}</p><div class="flex justify-between items-center"><span class="text-sm text-slate-500">${esc(st.status)}</span><button class="px-3 py-2 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold" onclick="openStudentModal('${st.id}')">Chỉnh sửa</button></div></article>`).join('');
+      document.getElementById('studentsGridWrap').innerHTML=list.map(st=>`<article class="bg-white dark:bg-slate-800 p-5 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3"><div class="flex items-center gap-3"><span class="avatar">${esc(st.name.slice(0,1))}</span><div><strong>${esc(st.name)}</strong><p class="text-xs text-slate-500">${esc(st.studentCode)} · ${esc(st.belt)}</p></div></div><p class="text-sm">${esc(st.clb)} • ${formatVND(st.baseFee)}</p><div class="flex justify-between items-center"><span class="text-sm text-slate-500">${esc(st.status)}</span><div class="flex items-center gap-2"><button class="px-3 py-2 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold" onclick="openStudentModal('${st.id}')">Chỉnh sửa</button>${allowed('admin')?`<button type="button" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 text-red-700 dark:text-red-300" onclick="permanentlyDeleteStudent('${st.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`:''}</div></div></article>`).join('');
       setStudentViewMode(studentViewMode);
       if (window.lucide) lucide.createIcons();
     }
@@ -633,6 +636,25 @@ const THEME_KEY='vvn_theme_v6';
       if(st.status==='Nghỉ học')return showToast('Môn sinh đang ở trạng thái nghỉ học.','warning');
       if(!confirm('Chuyển '+st.name+' sang Nghỉ học? Lịch sử điểm danh và học phí sẽ được giữ.'))return;
       st.status='Nghỉ học';if(!await saveAppData())return;renderStudents();showToast('Đã chuyển trạng thái Nghỉ học.');
+    }
+
+    async function permanentlyDeleteStudent(stuId) {
+      if(!guard('admin')||busy||!safeId(stuId))return;
+      const st=appData.students.find(s=>s.id===stuId);if(!st)return showToast('Không tìm thấy môn sinh.','warning');
+      // Inform the admin early; the server repeats these checks on locked, current data.
+      const hasAttendance=Object.values(appData.attendance||{}).some(rows=>Object.values(rows[stuId]||{}).some(Boolean));
+      const hasTuition=Object.values(appData.tuition||{}).some(rows=>Object.hasOwn(rows,stuId));
+      if(hasAttendance||hasTuition)return showToast('Không thể xóa môn sinh đã có lịch sử điểm danh hoặc học phí. Hãy chuyển sang Nghỉ học.','warning');
+      if(!confirm('XÓA VĨNH VIỄN môn sinh '+st.name+' ('+st.studentCode+')? Hồ sơ sẽ bị xóa khỏi danh sách và tài khoản học sinh liên quan sẽ bị khóa. Thao tác này không thể hoàn tác trực tiếp.'))return;
+      setBusy(true);
+      try{
+        acceptSnapshot(await api('student_delete',{studentId:stuId,revision}));
+        renderStudents();showToast('Đã xóa môn sinh khỏi danh sách.');
+      }catch(e){
+        if(e.status===401)clearLocalSession();
+        else if(e.status===409){try{acceptSnapshot(await api('me'));renderStudents();}catch{}}
+        showToast(e.message+' Chưa xác nhận được việc xóa.','error');
+      }finally{setBusy(false);}
     }
 
     // ==========================================

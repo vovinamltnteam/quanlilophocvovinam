@@ -22,7 +22,91 @@ const THEME_KEY='vvn_theme_v6';
       return {rec,baseFee,discount,absRate,isExempt,mustPay:isExempt?0:money(rec.paid?rec.amount:null,baseFee-discount)};
     }
     function csvCell(v) { let x=String(v??''); if (/^\s*[=+@-]/.test(x)||/^[\t\r\n]/.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; }
-    function downloadCSV(name,rows) { const a=document.createElement('a'),url=URL.createObjectURL(new Blob(['\uFEFF'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8;'})); a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000); }
+    // Native XLSX writer for all tabular exports. Valid Office Open XML with a
+    // ZIP container; no external CDN or Vercel file route is required.
+    const XLSX_MIME='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    function xlsxText(value){
+      return String(value??'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\uFFFE\uFFFF]/g,'')
+        .replace(/_x[0-9a-fA-F]{4}_/g,m=>'_x005F_'+m.slice(1))
+        .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;').replace(/\r/g,'&#13;');
+    }
+    function xlsxColumn(n){
+      let s='';for(n++;n>0;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;
+    }
+    function xlsxDateSerial(value){
+      if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
+      const ts=Date.parse(value+'T00:00:00Z');if(!Number.isFinite(ts)||new Date(ts).toISOString().slice(0,10)!==value||value<'1900-03-01')return null;
+      return (ts-Date.UTC(1899,11,30))/86400000;
+    }
+    function xlsxZip(parts){
+      // ZIP method 0 (stored). Keep the download synchronous for Safari.
+      const enc=new TextEncoder(),table=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let k=0;k<8;k++)c=(c&1)?(0xedb88320^(c>>>1)):c>>>1;return c>>>0;});
+      const crc=bytes=>{let c=0xffffffff;for(const b of bytes)c=(c>>>8)^table[(c^b)&255];return (c^0xffffffff)>>>0;};
+      const locals=[],centrals=[];let offset=0,centralSize=0;
+      const mk=(n)=>{const b=new Uint8Array(n),v=new DataView(b.buffer);return {b,u16:(p,x)=>v.setUint16(p,x,true),u32:(p,x)=>v.setUint32(p,x,true)};};
+      for(const [path,xml] of Object.entries(parts)){
+        const name=enc.encode(path),data=enc.encode(xml),size=data.length,checksum=crc(data);
+        const a=mk(30);a.u32(0,0x04034b50);a.u16(4,20);a.u16(6,0x800);a.u16(12,33);a.u32(14,checksum);a.u32(18,size);a.u32(22,size);a.u16(26,name.length);
+        locals.push(a.b,name,data);
+        const b=mk(46);b.u32(0,0x02014b50);b.u16(4,20);b.u16(6,20);b.u16(8,0x800);b.u16(14,33);b.u32(16,checksum);b.u32(20,size);b.u32(24,size);b.u16(28,name.length);b.u32(42,offset);
+        centrals.push(b.b,name);centralSize+=46+name.length;offset+=30+name.length+size;
+      }
+      if(offset+centralSize>128*1024*1024)throw Error('Bảng quá lớn. Hãy thu hẹp phạm vi dữ liệu trước khi xuất.');
+      const e=mk(22),count=Object.keys(parts).length;e.u32(0,0x06054b50);e.u16(8,count);e.u16(10,count);e.u32(12,centralSize);e.u32(16,offset);
+      return new Blob([...locals,...centrals,e.b],{type:XLSX_MIME});
+    }
+    function makeTableXlsx(rows,{sheetName='Dữ liệu',widths=[],dateCols=[],moneyCols=[],percentCols=[],centerCols=[],textCols=[],freezeCols=0}={}){
+      if(!Array.isArray(rows)||!rows.length||!Array.isArray(rows[0])||!rows[0].length)throw Error('Không có tiêu đề để xuất.');
+      const count=rows[0].length;if(count>256||rows.length>100001)throw Error('Bảng quá lớn. Hãy thu hẹp phạm vi dữ liệu.');
+      const sets=[dateCols,moneyCols,percentCols,centerCols,textCols].map(a=>new Set(a));
+      const [dates,moneyValues,percents,centered,forcedText]=sets;
+      const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships',pack='http://schemas.openxmlformats.org/package/2006/relationships',ct='http://schemas.openxmlformats.org/package/2006/content-types';
+      const decl='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+      const last=xlsxColumn(count-1),end=last+rows.length,cols=Array.from({length:count},(_,i)=>{
+        const width=widths[i]||Math.max(12,Math.min(38,String(rows[0][i]??'').length+4));
+        return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+width+'" customWidth="1"/>';
+      }).join('');
+      // 0 default, 1 navy header, 2 text, 3 money/integer, 4 percent,
+      // 5 true Excel date, 6 centered text. Inline strings never execute formulas.
+      const sheetRows=rows.map((row,ri)=>{
+        if(!Array.isArray(row)||row.length!==count)throw Error('Dòng '+(ri+1)+' không khớp số cột.');
+        const cells=row.map((value,ci)=>{
+          const addr=xlsxColumn(ci)+(ri+1);
+          const inline=(v,style)=>'<c r="'+addr+'" s="'+style+'" t="inlineStr"><is><t xml:space="preserve">'+xlsxText(v)+'</t></is></c>';
+          const number=(v,style)=>'<c r="'+addr+'" s="'+style+'"><v>'+v+'</v></c>';
+          if(ri===0)return inline(value,1);
+          if(value===undefined||value===null||value==='')return '';
+          if(forcedText.has(ci))return inline(value,2);
+          if(dates.has(ci)){const serial=xlsxDateSerial(value);return serial===null?inline(value,2):number(serial,5);}
+          if(typeof value==='number'&&Number.isFinite(value)){
+            if(percents.has(ci))return number(value/100,4);
+            return number(value,moneyValues.has(ci)?3:0);
+          }
+          return inline(value,centered.has(ci)?6:2);
+        }).join('');
+        return '<row r="'+(ri+1)+'"'+(ri===0?' ht="29" customHeight="1"':'')+'>'+cells+'</row>';
+      }).join('');
+      const frozen=Math.min(Math.max(0,freezeCols|0),count-1),pane=frozen?' xSplit="'+frozen+'"':'',top=xlsxColumn(frozen)+'2',active=frozen?'bottomRight':'bottomLeft';
+      const sheet=decl+'<worksheet xmlns="'+ns+'" xmlns:r="'+rel+'"><dimension ref="A1:'+end+'"/><sheetViews><sheetView workbookViewId="0" showGridLines="1"><pane'+pane+' ySplit="1" topLeftCell="'+top+'" activePane="'+active+'" state="frozen"/><selection pane="'+active+'" activeCell="'+top+'" sqref="'+top+'"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>'+cols+'</cols><sheetData>'+sheetRows+'</sheetData><autoFilter ref="A1:'+end+'"/></worksheet>';
+      const styles=decl+'<styleSheet xmlns="'+ns+'"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="#,##0"/></numFmts><fonts count="2"><font><sz val="11"/><color rgb="FF172B4D"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0C2E52"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFFFFFFF"/></left><right style="thin"><color rgb="FFFFFFFF"/></right><top style="thin"><color rgb="FFFFFFFF"/></top><bottom style="thin"><color rgb="FFFFFFFF"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="9" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+      const safeName=String(sheetName).replace(/[\\/?*\[\]:]/g,' ').slice(0,31)||'Dữ liệu';
+      return xlsxZip({
+        '[Content_Types].xml':decl+'<Types xmlns="'+ct+'"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+        '_rels/.rels':decl+'<Relationships xmlns="'+pack+'"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        'xl/workbook.xml':decl+'<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><workbookPr date1904="0"/><bookViews><workbookView/></bookViews><sheets><sheet name="'+xlsxText(safeName)+'" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        'xl/_rels/workbook.xml.rels':decl+'<Relationships xmlns="'+pack+'"><Relationship Id="rId1" Type="'+rel+'/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="'+rel+'/styles" Target="styles.xml"/></Relationships>',
+        'xl/styles.xml':styles,'xl/worksheets/sheet1.xml':sheet
+      });
+    }
+    function downloadExcelTable(name,rows,options){
+      let url,anchor;
+      try {
+        const blob=makeTableXlsx(rows,options);
+        url=URL.createObjectURL(blob);anchor=document.createElement('a');anchor.href=url;anchor.download=name.endsWith('.xlsx')?name:name+'.xlsx';anchor.style.display='none';
+        document.body.appendChild(anchor);anchor.click();showToast('Đã tạo file Excel. Kiểm tra thư mục Tải về.');
+      }catch(err){showToast('Không xuất được Excel: '+err.message,'error');}
+      finally{if(anchor)anchor.remove();if(url)setTimeout(()=>URL.revokeObjectURL(url),30000);}
+    }
     function parseCSV(str) {
       const rows=[];let row=[],cell='',quoted=false;str=String(str).replace(/^\uFEFF/,'');
       for(let i=0;i<str.length;i++){const c=str[i];if(quoted){if(c==='"'&&str[i+1]==='"'){cell+='"';i++;}else if(c==='"')quoted=false;else cell+=c;}else if(c==='"'&&cell==='')quoted=true;else if(c===','){row.push(cell);cell='';}else if(c==='\r'||c==='\n'){if(c==='\r'&&str[i+1]==='\n')i++;row.push(cell);if(row.some(x=>x.trim()))rows.push(row);row=[];cell='';}else cell+=c;}
@@ -558,7 +642,7 @@ const THEME_KEY='vvn_theme_v6';
       function pathFor(target){const path=target.startsWith('/')?target.slice(1):'xl/'+target; if(!/^xl\/[A-Za-z0-9_./-]+\.xml$/.test(path)||path.split('/').includes('..'))invalid();return path;}
       const stringsRel=all(rels,'Relationship').find(r=>r.getAttribute('Type')?.endsWith('/sharedStrings')&&r.getAttribute('TargetMode')!=='External');
       const stringsDoc=await xml(stringsRel?pathFor(stringsRel.getAttribute('Target')):'xl/sharedStrings.xml',true);
-      const stringText=el=>all(el,'t').filter(t=>t.parentNode?.localName!=='rPh').map(t=>t.textContent).join('');
+      const stringText=el=>all(el,'t').filter(t=>t.parentNode?.localName!=='rPh').map(t=>t.textContent.replace(/_x([0-9a-fA-F]{4})_/g,(_,h)=>String.fromCharCode(parseInt(h,16)))).join('');
       const strings=stringsDoc?all(stringsDoc,'si').map(stringText):[];
       const sheet=await xml(pathFor(rel.getAttribute('Target'))),date1904=['1','true'].includes(all(wb,'workbookPr')[0]?.getAttribute('date1904'));
       const rows=[];let last=0;
@@ -919,7 +1003,8 @@ const THEME_KEY='vvn_theme_v6';
       if(!guard('admin'))return;
       const file=e.target.files?.[0];if(!file)return;
       try{
-        if(file.size>2*1024*1024)throw Error('File vượt quá 2 MB.');
+        const maxSize=/\.xlsx$/i.test(file.name)?25*1024*1024:2*1024*1024;
+        if(file.size>maxSize)throw Error('File vượt quá '+(maxSize/(1024*1024))+' MB.');
         let input;
         if(/\.xlsx$/i.test(file.name))input=await readStudentXlsx(file);
         else if(/\.csv$/i.test(file.name))input={rows:parseCSV(await file.text()).map((cells,i)=>({rowNo:i+1,cells})),date1904:false};
@@ -935,13 +1020,15 @@ const THEME_KEY='vvn_theme_v6';
 
     function exportStudentsCSV() {
       if(!guard('admin'))return;
-      const r=appData.students.map(s=>[s.studentCode,s.name,s.dob||s.birthYear,s.cccd,s.address,s.phone,s.personalPhone,s.clb,s.belt,s.examBatch,s.beltDate,s.status,s.baseFee,s.discount,s.gender,s.zaloPhone]);
-      downloadCSV('danh-sach-mon-sinh-'+getCurrentMonth()+'.csv',[STUDENT_HEADERS,...r]);showToast('Đã xuất file CSV.');
+      const r=appData.students.map(s=>[s.studentCode,s.name,s.dob||s.birthYear,s.cccd,s.address,s.phone,s.personalPhone,s.clb,s.belt,s.examBatch,s.beltDate,s.status,money(s.baseFee,300000),money(s.discount),s.gender,s.zaloPhone]);
+      downloadExcelTable('danh-sach-mon-sinh-'+getCurrentMonth()+'.xlsx',[STUDENT_HEADERS,...r],{sheetName:'Môn sinh',widths:[15,30,16,20,38,20,20,36,18,22,16,18,17,17,14,26],dateCols:[2,10],moneyCols:[12,13],textCols:[0,3,5,6,15],freezeCols:2});
     }
 
     function configureStudentExcelUI(){
       const setLabel=(el,label)=>{if(!el)return;const text=[...el.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());if(text)text.textContent=' '+label+' ';};
       setLabel(document.querySelector('button[onclick="downloadStudentSampleCSV()"]'),'File mẫu Excel');
+      const exportLabels={exportStudentsCSV:'Xuất Excel',exportAttendanceCSV:'Xuất điểm danh Excel',exportTuitionCSV:'Xuất Excel học phí',exportLedgerCSV:'Xuất Excel sổ quỹ',exportAuditCSV:'Xuất nhật ký Excel'};
+      for(const [fn,label] of Object.entries(exportLabels))setLabel(document.querySelector('button[onclick="'+fn+'()"]'),label);
       const upload=document.querySelector('input[onchange="importStudentsCSV(event)"]');
       if(upload){upload.accept='.xlsx,.csv';setLabel(upload.parentElement,'Nhập Excel / CSV');}
       const addField=(after,id,label,type,placeholder)=>{
@@ -1203,7 +1290,7 @@ const THEME_KEY='vvn_theme_v6';
       if(!allowed('admin')&&!allowed('coach'))return;
       const m=getCurrentMonth(),days=getScheduleDatesForMonth(m,attendanceSchedule);
       const rows=getFilteredAttendanceStudents().map(st=>{const rec=appData.attendance[m]?.[st.id]||{};return [st.studentCode,st.name,st.clb,...days.map(x=>rec[x.key]||''),getStudentAbsenceRate(st.id,m)];});
-      downloadCSV('diem-danh-'+m+'.csv',[['MaHS','HoTen','CLB',...days.map(x=>x.key),'TyLeVangThang (%)'],...rows]);
+      downloadExcelTable('diem-danh-'+m+'.xlsx',[['Mã số','Họ tên','Đơn vị',...days.map(x=>x.dateLabel+'/'+m.slice(0,4)),'Tỷ lệ vắng (%)'],...rows],{sheetName:'Điểm danh',widths:[15,30,35,...days.map(()=>14),17],textCols:[0],centerCols:days.map((_,i)=>i+3),percentCols:[days.length+3],freezeCols:3});
     }
     function onTuitionMonthChange(val) {
       if (!val) return;
@@ -1392,13 +1479,13 @@ const THEME_KEY='vvn_theme_v6';
       if(!guard('admin'))return;
       const m=getCurrentMonth(),clb=document.getElementById('tuitionClbFilter').value;
       const rows=appData.students.filter(s=>clb==='all'||s.clb===clb).map(s=>{const f=feeInfo(s,m);return [s.studentCode,s.name,s.clb,s.belt,f.baseFee,f.discount,f.mustPay,f.absRate,f.isExempt?'Miễn thu':f.rec.paid?'Đã thu':'Chưa thu',f.rec.paidAt||''];});
-      downloadCSV('hoc-phi-'+m+'.csv',[['MaHS','HoTen','CLB','CapDai','HocPhiGoc','MienGiam','SoTien','TyLeVang (%)','TrangThai','NgayThu'],...rows]);showToast('Đã xuất CSV học phí.');
+      downloadExcelTable('hoc-phi-'+m+'.xlsx',[['Mã số','Họ tên','Đơn vị','Cấp đai','Học phí gốc','Miễn giảm','Số tiền','Tỷ lệ vắng (%)','Trạng thái','Ngày thu'],...rows],{sheetName:'Học phí',widths:[15,30,35,18,18,18,18,17,18,24],textCols:[0],moneyCols:[4,5,6],percentCols:[7],dateCols:[9],freezeCols:2});
     }
 
     function exportLedgerCSV() {
       if(!guard('admin'))return;
       const rows=appData.ledger.filter(x=>x.date.startsWith(getCurrentMonth())).map(l=>[l.date,l.category,l.note,l.qty,l.price,l.amount]);
-      downloadCSV('so-quy-'+getCurrentMonth()+'.csv',[['Ngày','Nhóm','Nội dung','SL','Đơn giá','Thành tiền'],...rows]);showToast('Đã xuất CSV sổ quỹ.');
+      downloadExcelTable('so-quy-'+getCurrentMonth()+'.xlsx',[['Ngày','Nhóm','Nội dung','SL','Đơn giá','Thành tiền'],...rows],{sheetName:'Sổ quỹ',widths:[16,24,45,12,18,20],dateCols:[0],moneyCols:[3,4,5]});
     }
 
     function notifyUnpaidViaZalo() {
@@ -1737,7 +1824,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     async function exportAuditCSV(){
       if(!guard('admin'))return;
-      try{const {rows}=await api('audit');downloadCSV('nhat-ky-'+dateVN()+'.csv',[['Thời gian','Tài khoản','Thao tác','Phiên bản'],...rows.map(x=>[x.created_at,x.display_name,x.event,x.revision])]);}catch(e){showToast(e.message,'error');}
+      try{const {rows}=await api('audit');downloadExcelTable('nhat-ky-'+dateVN()+'.xlsx',[['Thời gian','Tài khoản','Thao tác','Phiên bản'],...rows.map(x=>[x.created_at,x.display_name,x.event,x.revision])],{sheetName:'Nhật ký',widths:[30,30,46,16],centerCols:[3]});}catch(e){showToast(e.message,'error');}
     }
 
     function nextCode(){let i=1;const codes=new Set(appData.students.map(s=>normalizeVN(s.studentCode)));while(codes.has(normalizeVN('VVN-'+String(i).padStart(3,'0'))))i++;return 'VVN-'+String(i).padStart(3,'0');}

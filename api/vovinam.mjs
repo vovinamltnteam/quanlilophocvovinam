@@ -112,6 +112,32 @@ export async function handle(req){
         return await snapshot(c,a);
       });return json(200,result);
     }
+    // A dedicated action, rather than allowing deletions through bulk save/import.
+    // Only unused profiles may be deleted; historical attendance and fee rows are preserved.
+    if(action==='student_delete'){
+      requireRole(actor,'admin');
+      const response=await transaction(async c=>{
+        const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change)fail(403,'Hãy đổi mật khẩu.');
+        const old=await findState(c,true);
+        if(!old||b.revision!==old.revision)fail(409,'Dữ liệu đã thay đổi trên thiết bị khác. Tải lại trước khi xóa.');
+        const st=old.data.students.find(s=>s.id===b.studentId);
+        if(!st)fail(404,'Không tìm thấy môn sinh.');
+        const hasAttendance=Object.values(old.data.attendance||{}).some(rows=>Object.values(rows[st.id]||{}).some(Boolean));
+        const hasTuition=Object.values(old.data.tuition||{}).some(rows=>Object.hasOwn(rows,st.id));
+        if(hasAttendance||hasTuition)fail(409,'Môn sinh đã có lịch sử điểm danh hoặc học phí nên không thể xóa. Hãy chuyển sang Nghỉ học để bảo toàn lịch sử.');
+        const data=structuredClone(old.data);
+        data.students=data.students.filter(s=>s.id!==st.id);
+        // Empty attendance placeholders can be removed without erasing history.
+        for(const rows of Object.values(data.attendance||{}))delete rows[st.id];
+        // Keep the account row for existing audit references, but block all access.
+        await c.query("update vovinam.accounts set active=false where role='student' and student_id=$1",[st.id]);
+        await c.query("delete from vovinam.sessions where account_id in (select id from vovinam.accounts where role='student' and student_id=$1)",[st.id]);
+        const result=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
+        if(count(result)!==1)fail(409,'Dữ liệu đã thay đổi.');
+        await audit(c,a,'student_deleted:'+st.id,result.rows[0].revision);
+        return snapshot(c,a);
+      });return json(200,response);
+    }
     if(action==='account_create'||action==='student_password'){
       requireRole(actor,'admin');const hash=await hashPassword(b.password);
       const response=await transaction(async c=>{

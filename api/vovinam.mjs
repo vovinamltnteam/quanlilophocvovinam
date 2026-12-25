@@ -1,0 +1,164 @@
+import {randomUUID} from 'node:crypto';
+import {getPool,transaction} from '../server/db.mjs';
+import {AppError,loginName,publicAccount,scopedState,applyAdmin,mergeCoach} from '../server/domain.mjs';
+import {sha,token,hashPassword,verifyPassword,passwordOK,equalSecret,cookieValue,sessionCookie} from '../server/security.mjs';
+const fail=(status,msg)=>{throw new AppError(status,msg);};
+const json=(status,body,cookie)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff',...(cookie?{'Set-Cookie':cookie}:{})}});
+const count=(result)=>result.rowCount??result.rows.length;
+const findState=async(c,lock=false)=>(await c.query('select revision,data from vovinam.state where id=1'+(lock?' for update':''))).rows[0];
+async function lookup(req,c,lock=false){
+  const t=cookieValue(req);if(!t)fail(401,'Vui lòng đăng nhập.');
+  const r=await c.query('select a.* from vovinam.sessions s join vovinam.accounts a on a.id=s.account_id where s.token_hash=$1 and s.expires_at>now() and a.active=true'+(lock?' for update of a':''),[sha(t)]);
+  const a=r.rows[0];if(!a)fail(401,'Phiên đăng nhập đã hết hạn.');
+  return a;
+}
+async function setupNeeded(c){return !(await c.query('select id from vovinam.accounts where role=\'admin\' limit 1')).rows.length;}
+function requireRole(a,role){if(a.role!==role)fail(403,'Bạn không có quyền thao tác.');}
+async function snapshot(c,a){
+  const state=await findState(c);
+  const accounts=a.role==='admin'?(await c.query('select id,login,display_name,role,student_id,clubs,active from vovinam.accounts where active=true order by role,login')).rows:[];
+  const st=state.data.students.find(s=>s.id===a.student_id);
+  if(a.role==='student'&&!st)fail(403,'Hồ sơ môn sinh chưa được liên kết.');
+  return {session:publicAccount(a,st),revision:state.revision,data:a.must_change?null:scopedState(state.data,a,accounts)};
+}
+async function createSession(c,account){
+  const t=token();await c.query('insert into vovinam.sessions(token_hash,account_id,expires_at) values($1,$2,now()+interval \'8 hours\')',[sha(t),account.id]);return t;
+}
+async function audit(c,a,event,revision=null){await c.query('insert into vovinam.audit_log(actor_id,event,revision) values($1,$2,$3)',[a?.id??null,event,revision]);}
+async function throttle(key,max){
+  const pool=getPool();const {rows}=await pool.query(`insert into vovinam.rate_limits(key,window_at,count) values($1,now(),1)
+    on conflict(key) do update set window_at=case when vovinam.rate_limits.window_at<now()-interval '15 minutes' then now() else vovinam.rate_limits.window_at end,
+    count=case when vovinam.rate_limits.window_at<now()-interval '15 minutes' then 1 else vovinam.rate_limits.count+1 end returning count`,[sha(key)]);
+  if(rows[0].count>max)fail(429,'Quá nhiều lần thử. Vui lòng thử lại sau 15 phút.');
+}
+function sameOrigin(req){
+  const origin=req.headers.get('origin');const url=new URL(req.url);
+  if(!origin||origin==='null')fail(403,'Yêu cầu không cùng nguồn.');
+  let a;try{a=new URL(origin);}catch{fail(403,'Nguồn không hợp lệ.');}
+  const target=process.env.APP_ORIGIN?new URL(process.env.APP_ORIGIN):url;
+  if(a.origin!==target.origin)fail(403,'Yêu cầu không cùng nguồn.');
+}
+const readBody=async(req)=>{
+  if(!String(req.headers.get('content-type')||'').startsWith('application/json'))fail(415,'Yêu cầu phải dùng JSON.');
+  if(Number(req.headers.get('content-length')||0)>3_500_000)fail(413,'Dữ liệu quá lớn. Vui lòng giảm kích thước ảnh hoặc chia dữ liệu.');
+  const raw=await req.text();if(Buffer.byteLength(raw)>3_500_000)fail(413,'Dữ liệu quá lớn.');
+  try{const data=JSON.parse(raw);if(!data||typeof data!=='object'||Array.isArray(data))throw Error();return data;}catch{fail(400,'JSON không hợp lệ.');}
+};
+const cleanName=(s)=>{s=String(s||'').trim();if(!s||s.length>160)fail(400,'Tên không hợp lệ.');return s;};
+const roleOf=(v)=>{if(!['admin','coach','student'].includes(v))fail(400,'Vai trò không hợp lệ.');return v;};
+const ipKey=req=>(req.headers.get('x-vercel-forwarded-for')||req.headers.get('x-forwarded-for')||'local').split(',')[0].trim().slice(0,100);
+const DUMMY_HASH='scrypt-v1$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000';
+export async function handle(req){
+  try{
+    if(req.method!=='POST')return json(405,{error:'Chỉ hỗ trợ POST.'});
+    sameOrigin(req);const b=await readBody(req),action=b.action,pool=getPool();
+    if(action==='status')return json(200,{configured:await setupNeeded(pool)===false,setupEnabled:!!process.env.ADMIN_SETUP_TOKEN});
+    if(action==='setup'){
+      await throttle('setup:'+ipKey(req),5);
+      const secret=process.env.ADMIN_SETUP_TOKEN;
+      if(!secret||secret.length<32||!equalSecret(b.setupToken,secret))fail(403,'Mã thiết lập không hợp lệ.');
+      const username=loginName(b.username),name=cleanName(b.name),hash=await hashPassword(b.password);
+      const result=await transaction(async c=>{
+        await findState(c,true);
+        if(!await setupNeeded(c))fail(409,'Hệ thống đã có quản trị viên. Không thể thiết lập lại.');
+        const {rows}=await c.query('insert into vovinam.accounts(id,login,display_name,role,password_hash,must_change) values($1,$2,$3,\'admin\',$4,false) returning *',[randomUUID(),username,name,hash]);
+        await audit(c,rows[0],'setup');
+        return {t:await createSession(c,rows[0]),v:await snapshot(c,rows[0])};
+      });return json(200,result.v,sessionCookie(result.t,req));
+    }
+    if(action==='login'){
+      const role=roleOf(b.role),username=loginName(b.username);
+      await throttle('login-ip:'+ipKey(req),40);await throttle('login-user:'+role+':'+username,8);
+      const state=role==='student'?await findState(pool):null;
+      const st=state?.data.students.find(s=>s.studentCode.toLowerCase()===username);
+      const {rows}=role==='student'?(st?await pool.query('select * from vovinam.accounts where student_id=$1 and role=\'student\' and active=true',[st.id]):{rows:[]}):await pool.query('select * from vovinam.accounts where login=$1 and role=$2 and active=true',[username,role]);
+      const a=rows[0];const passwordMatch=await verifyPassword(b.password,a?.password_hash||DUMMY_HASH);
+      if(!a||!passwordMatch)fail(401,'Tài khoản hoặc mật khẩu không chính xác.');
+      const result=await transaction(async c=>{
+        const v=(await c.query('select * from vovinam.accounts where id=$1 and active=true for update',[a.id])).rows[0];
+        if(!v||v.password_hash!==a.password_hash)fail(401,'Vui lòng đăng nhập lại.');
+        await c.query('delete from vovinam.sessions where expires_at<=now()');
+        await c.query('delete from vovinam.rate_limits where window_at<now()-interval \'1 day\'');
+        await audit(c,v,'login');return {t:await createSession(c,v),v:await snapshot(c,v)};
+      });return json(200,result.v,sessionCookie(result.t,req));
+    }
+    if(action==='logout'){
+      const t=cookieValue(req);if(t)await pool.query('delete from vovinam.sessions where token_hash=$1',[sha(t)]);
+      return json(200,{ok:true},sessionCookie('',req,true));
+    }
+    if(action==='me'){const a=await lookup(req,pool);return json(200,await snapshot(pool,a));}
+    const actor=await lookup(req,pool);
+    if(action==='password'){
+      await throttle('password:'+actor.id,8);
+      if(!passwordOK(b.newPassword))fail(400,'Mật khẩu mới phải có ít nhất 12 ký tự.');
+      if(!await verifyPassword(b.oldPassword,actor.password_hash))fail(400,'Mật khẩu hiện tại không đúng.');
+      const hash=await hashPassword(b.newPassword);
+      const result=await transaction(async c=>{
+        const a=await lookup(req,c,true);if(a.password_hash!==actor.password_hash)fail(409,'Mật khẩu đã đổi ở thiết bị khác.');
+        const v=(await c.query('update vovinam.accounts set password_hash=$1,must_change=false where id=$2 returning *',[hash,a.id])).rows[0];
+        await c.query('delete from vovinam.sessions where account_id=$1',[a.id]);await audit(c,a,'password_changed');return {t:await createSession(c,v),v:await snapshot(c,v)};
+      });return json(200,result.v,sessionCookie(result.t,req));
+    }
+    if(actor.must_change)fail(403,'Hãy đổi mật khẩu tạm trước khi sử dụng.');
+    if(action==='save'){
+      const result=await transaction(async c=>{
+        const a=await lookup(req,c,true);if(a.must_change||!['admin','coach'].includes(a.role))fail(403,'Không có quyền lưu dữ liệu.');
+        const old=await findState(c,true);if(!old||b.revision!==old.revision)fail(409,'Dữ liệu đã thay đổi trên thiết bị khác. Tải lại trước khi lưu.');
+        const data=a.role==='admin'?applyAdmin(old.data,b.data):mergeCoach(old.data,a,b.data);
+        if(Buffer.byteLength(JSON.stringify(data))>2_700_000)fail(413,'Kho dữ liệu đã vượt giới hạn phiên bản này. Cần nâng cấp lưu theo bảng phân trang.');
+        const result=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
+        if(count(result)!==1)fail(409,'Dữ liệu đã thay đổi.');
+        await audit(c,a,a.role==='coach'?'attendance_saved':'data_saved',result.rows[0].revision);
+        return await snapshot(c,a);
+      });return json(200,result);
+    }
+    if(action==='account_create'||action==='student_password'){
+      requireRole(actor,'admin');const hash=await hashPassword(b.password);
+      const response=await transaction(async c=>{
+        const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change)fail(403,'Hãy đổi mật khẩu.');
+        const state=await findState(c,true);
+        if(action==='student_password'){
+          const st=state.data.students.find(s=>s.id===b.studentId);if(!st)fail(404,'Không tìm thấy môn sinh.');
+          const prior=(await c.query('select * from vovinam.accounts where student_id=$1 for update',[st.id])).rows[0];
+          if(prior){await c.query('update vovinam.accounts set password_hash=$1,active=true,must_change=true where id=$2',[hash,prior.id]);await c.query('delete from vovinam.sessions where account_id=$1',[prior.id]);}
+          else await c.query('insert into vovinam.accounts(id,login,display_name,role,student_id,password_hash,must_change) values($1,$2,$3,\'student\',$4,$5,true)',[randomUUID(),'student:'+st.id,st.name,st.id,hash]);
+          await audit(c,a,'student_password_updated',state.revision);
+        }else{
+          const role=roleOf(b.role);if(role==='student')fail(400,'Cấp tài khoản học sinh qua hồ sơ môn sinh.');
+          const username=loginName(b.username),name=cleanName(b.name||username);
+          const clubs=role==='coach'?b.clubs:[];
+          if(!Array.isArray(clubs)||clubs.length>30||role==='coach'&&(!clubs.length||clubs.some(v=>typeof v!=='string'||!state.data.students.some(s=>s.clb===v))))fail(400,'CLB không hợp lệ.');
+          if((await c.query('select id from vovinam.accounts where role=$1 and login=$2',[role,username])).rows.length)fail(409,'Tài khoản đã tồn tại. Có thể cấp lại mật khẩu từ cấu hình.');
+          await c.query('insert into vovinam.accounts(id,login,display_name,role,clubs,password_hash,must_change) values($1,$2,$3,$4,$5::jsonb,$6,true)',[randomUUID(),username,name,role,JSON.stringify(clubs),hash]);
+          await audit(c,a,'account_created',state.revision);
+        }
+        return snapshot(c,a);
+      });return json(200,response);
+    }
+    if(action==='account_disable'||action==='account_reset'){
+      requireRole(actor,'admin');const role=roleOf(b.role),username=loginName(b.username),hash=action==='account_reset'?await hashPassword(b.password):null;
+      const response=await transaction(async c=>{
+        const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change)fail(403,'Hãy đổi mật khẩu.');
+        await findState(c,true);
+        if(role==='student')fail(400,'Quản lý tài khoản học sinh trong hồ sơ.');
+        const target=(await c.query('select * from vovinam.accounts where role=$1 and login=$2 for update',[role,username])).rows[0];
+        if(!target)fail(404,'Tài khoản không tồn tại.');
+        if(target.id===a.id)fail(400,'Không được vô hiệu hóa hoặc đặt lại tài khoản đang dùng.');
+        if(action==='account_disable')await c.query('update vovinam.accounts set active=false where id=$1',[target.id]);
+        else await c.query('update vovinam.accounts set password_hash=$1,active=true,must_change=true where id=$2',[hash,target.id]);
+        await c.query('delete from vovinam.sessions where account_id=$1',[target.id]);await audit(c,a,action);return snapshot(c,a);
+      });return json(200,response);
+    }
+    if(action==='audit'){
+      requireRole(actor,'admin');
+      const {rows}=await pool.query('select l.created_at,l.event,l.revision,a.display_name from vovinam.audit_log l left join vovinam.accounts a on a.id=l.actor_id order by l.id desc limit 1000');return json(200,{rows});
+    }
+    fail(404,'Chức năng không tồn tại.');
+  }catch(e){
+    if(e instanceof AppError)return json(e.status,{error:e.message});
+    // Do not expose connection strings, SQL parameters, internal details or personal records.
+    console.error('Vovinam API error code:',typeof e?.code==='string'?e.code:'internal');
+    return json(503,{error:'Máy chủ hoặc cơ sở dữ liệu chưa sẵn sàng. Kiểm tra cấu hình Vercel/Supabase.'});
+  }
+}
+export const POST=handle;

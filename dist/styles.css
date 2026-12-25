@@ -1,0 +1,74 @@
+:root{color-scheme:light;--ink:#18273f;--blue:#102b4f;--blue2:#193a65;--gold:#facc15;--muted:#64748b;--line:#e3e9f1}
+html.dark{color-scheme:dark}
+body{background:#f4f6fa!important;line-height:1.45;color:var(--ink)}
+html.dark body{background:#101b2e!important;color:#edf2fa}
+#mainApp{min-height:100vh}
+#mainApp header{position:sticky;top:0;background:#102b4f!important;box-shadow:0 2px 14px #16283d16;border-bottom:0}
+#mainApp header>div{max-width:none;min-height:72px;padding:12px 24px}
+#headerLogoWrap{width:43px;height:43px;box-shadow:0 0 0 3px #ffffff0c}
+#mainNav{background:#102b4f!important;border-top:1px solid #ffffff14}
+.nav-inner{padding:8px!important}
+.nav-tab-btn{border:0!important;border-radius:8px;min-height:44px;text-align:left;font-size:14px!important;font-weight:600!important}
+.nav-tab-btn[aria-current="page"]{background:#ffffff15;color:#fde047!important;box-shadow:inset 3px 0 0 #facc15}
+#mainApp main{max-width:1480px;padding:24px 24px 36px;min-width:0;}
+#mainApp footer{background:transparent!important;color:#8191a6!important;margin-top:0;border:0;border-top:1px solid var(--line);font-size:12px}
+.workspace-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.workspace-eyebrow{font-size:11px;font-weight:800;color:#7890a8;letter-spacing:1.5px;margin-bottom:5px}
+.workspace-heading h2{font-size:32px;line-height:1.15;font-weight:760;letter-spacing:-1px;color:#152d4b}
+.dark .workspace-heading h2{color:#f1f5f9}
+.workspace-status{display:flex;align-items:center;gap:8px;font-size:12px;color:#64748b;text-align:right}
+#saveState::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#16a34a;margin-right:6px}
+.demo-tag{font-size:11px;font-weight:700;padding:5px 9px;border:1px solid #edcf76;color:#8a5b00;background:#fffbeb;border-radius:6px;white-space:nowrap}
+.demo-banner{display:flex;gap:9px;align-items:center;background:#eaf1fe;border:1px solid #d4e4fb;border-radius:10px;padding:10px 14px;color:#315b93;font-size:13px}
+.demo-banner svg{flex-shrink:0}
+.demo-banner button{font-weight:700;white-space:nowrap;margin-left:auto;text-decoration:underline;text-underline-offset:3px}
+.dark .demo-banner{background:#1e3659;color:#c3ddff;border-color:#335583}
+.dashboard-hero{background:#102b4f;color:#fff;padding:24px 26px;border-radius:14px;display:flex;justify-content:space-between;gap:20px;align-items:center;overflow:hidden;position:relative;isolation:isolate}
+.dashboard-hero::after{content:"";position:absolute;width:280px;height:280px;right:-35px;top:-140px;background:linear-gradient(145deg,#facc15 0%,#facc1500 85%);border-radius:52px;transform:rotate(28deg);opacity:.12;z-index:-1}
+.dashboard-hero h2{font-size:24px;font-weight:750;letter-spacing:-.6px}
+.dashboard-hero p{color:#b9cde5;font-size:14px;margin-top:4px}
+.dashboard-hero button{display:flex;align-items:center;gap:8px;background:#facc15;color:#1c2e44;font-size:13px;font-weight:800;padding:12px 16px;white-space:nowrap;border-radius:9px;box-shadow:0 3px 10px #0002}
+#kpiCards>div{position:relative;padding:18px!important;border-radius:14px!important;min-height:118px;box-shadow:0 2px 6px #243a5608!important}
+#kpiCards>div:nth-child(1){border-top:3px solid #315b92}
+#kpiCards>div:nth-child(2){border-top:3px solid #10b981}
+#kpiCards>div:nth-child(3){border-top:3px solid #e3b321}
+#kpiCards>div:nth-child(4){border-top:3px solid #f87171}
+#kpiCards>div>div:first-child{font-size:12px!important;letter-spacing:.35px;font-weight:650!important}
+#kpiCards>div>div:nth-child(2){font-size:25px!important;margin-top:13px!important;letter-spacing:-.65px;line-height:1.1;font-variant-numeric:tabular-nums}
+.tab-panel>div:not(#kpiCards):not(.dashboard-hero){border-radius:14px}
+.tab-panel h3{letter-spacing:.1px;text-transform:none!important}
+#tab-dashboard .h-64{height:245px}
+#tab-dashboard .grid>div h3{font-size:16px}
+#studentsGridWrap article{transition:transform .2s,box-shadow .2s}
+#studentsGridWrap article:hover{transform:translateY(-2px);box-shadow:0 7px 15px #1e365916}
+.avatar{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:#e4edfb;color:#1e4880;font-size:20px;font-weight:800}
+#studentsTableWrap table{min-width:850px}
+table th{font-size:12px!important;letter-spacing:.2px}
+table td{font-size:13px!important}
+table td div.text-\[11px\]{font-size:12px}
+table th:first-child{border-top-left-radius:0}
+table tbody tr:hover{background:#f0f6fd}
+.dark table tbody tr:hover{background:#23364e}
+#attendanceTableBody button:disabled{opacity:.45;cursor:not-allowed}
+button,input,select{transition:background .15s,box-shadow .15s;outline-offset:3px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #5288dd;outline-offset:2px}
+button:disabled{opacity:.5;cursor:not-allowed}
+#loginScreen{background:radial-gradient(ellipse at 15% 15%,#234d79 0,transparent 55%),linear-gradient(145deg,#0f294a,#10233b)!important}
+#loginScreen>div{border-radius:18px}
+#loginScreen>div>div:first-child{padding:26px;background:#112b4f}
+#loginScreen input{font-size:14px!important}
+.demo-note{font-size:12px;color:#916511;background:#fff8e2;padding:8px 10px;border-radius:6px}
+#mainApp[data-role="student"] main{max-width:900px}
+#mainApp[data-role="student"] #studentPortalSection{max-width:650px;margin-inline:auto}
+@media(min-width:1000px){
+  #mainApp:not([data-role="student"]) #mainNav{position:fixed;left:0;top:72px;bottom:0;width:226px;overflow:auto;border-top:1px solid #ffffff14;box-shadow:1px 0 0 #12294711;padding:20px 12px}
+  #mainApp:not([data-role="student"]) .nav-inner{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:0!important}
+  #mainApp:not([data-role="student"]) .nav-inner:before{content:"ĐIỀU HƯỚNG";color:#92abc6;font-size:10px;font-weight:700;letter-spacing:1.2px;margin:0 12px 7px}
+  #mainApp:not([data-role="student"]) .nav-tab-btn{width:100%;justify-content:flex-start;padding:12px}
+  #mainApp:not([data-role="student"]) main{width:calc(100% - 226px);margin-left:226px;margin-right:0;padding-left:30px;padding-right:30px}
+  #mainApp:not([data-role="student"]) footer{margin-left:226px}
+}
+@media(min-width:1600px){#mainApp:not([data-role="student"]) main{margin-right:auto}}
+@media(max-width:999px){#mainApp header>div{padding:12px}.nav-inner{gap:4px;overflow-x:auto}.nav-tab-btn{min-width:max-content;font-size:13px!important}#mainApp main{padding:18px 14px}.workspace-heading h2{font-size:27px}}
+@media(max-width:540px){#mainApp header>div{padding:9px;min-height:64px}#headerLogoWrap{width:34px;height:34px}#mainApp header h1{font-size:12px}.workspace-heading{align-items:flex-start}.workspace-heading h2{font-size:23px}.workspace-status{flex-direction:column;align-items:flex-end;font-size:10px}.demo-banner{font-size:11px;align-items:flex-start;padding:9px}.demo-banner button{font-size:11px}.dashboard-hero{padding:17px;align-items:flex-start;flex-direction:column;gap:12px}.dashboard-hero h2{font-size:20px}.dashboard-hero p{font-size:12px}#kpiCards>div{min-height:98px;padding:13px!important}#kpiCards>div>div:nth-child(2){font-size:21px!important}#globalMonthPicker{width:105px}#mainApp main{padding:15px 12px}#mainApp footer{padding:12px}}
+@media print{body{background:white!important}.no-print,#mainApp,#loginScreen{display:none!important}#receiptModal{background:white!important;position:static!important}#printableReceiptArea{color:#18273f!important}}

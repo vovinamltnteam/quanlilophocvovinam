@@ -692,6 +692,13 @@ const THEME_KEY='vvn_theme_v6';
     // ==========================================
     // STUDENT PORTAL & SELF CHANGE PASSWORD
     // ==========================================
+    function studentTransferNote(student,month){
+      // Use the actual student's name (not the parent's login or student code).
+      // Keep a bank-transfer-friendly uppercase, unaccented memo; preserve the existing month suffix.
+      const name=normalizeVN(student?.name).toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+      const identifier=name||String(student?.name||student?.studentCode||'').trim().replace(/\s+/g,' ');
+      return identifier+' HP '+formatMonthDisplay(month);
+    }
     function renderStudentPortalCard() {
       const card = document.getElementById('studentPortalCard');
       if(!card||!isFamilyPortal())return;
@@ -707,7 +714,7 @@ const THEME_KEY='vvn_theme_v6';
       const f=feeInfo(s,m);const tInfo={...f.rec,amount:f.mustPay,exempt:f.isExempt};
       const fee = money(tInfo.amount);
       const b = appData.bankInfo || {};
-      const transferNote = `${esc(s.studentCode)} HP ${mDisp}`;
+      const transferNote = studentTransferNote(s,m);
       const showQr = b.showQr !== false && !!safeImage(b.qrImage) && !tInfo.paid && !tInfo.exempt;
       const stats={C:0,V:0,T:0,P:0,L:0}; Object.entries(appData.attendance[m]?.[s.id]||{}).forEach(([day,val])=>{if(day<=dateVN()&&Object.hasOwn(stats,val))stats[val]++;});
 
@@ -735,8 +742,8 @@ const THEME_KEY='vvn_theme_v6';
             </div>
             <div class="flex justify-between"><span class="text-slate-500">Chủ tài khoản</span><strong>${esc(b.accountHolder || '---')}</strong></div>
             <div class="flex items-center justify-between gap-2">
-              <span class="text-slate-500">Nội dung CK</span>
-              <div class="flex items-center gap-2 min-w-0"><strong class="text-emerald-700 dark:text-emerald-400 font-mono text-xs truncate">${esc(transferNote)}</strong><button type="button" onclick="copyStudentTransferNote()" class="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-[11px] font-bold shrink-0">Sao chép</button></div>
+              <span class="text-slate-500 shrink-0">Nội dung CK</span>
+              <div class="flex items-center gap-2 min-w-0"><strong class="text-emerald-700 dark:text-emerald-400 font-mono text-xs min-w-0 break-words">${esc(transferNote)}</strong><button type="button" onclick="copyStudentTransferNote()" class="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-[11px] font-bold shrink-0">Sao chép</button></div>
             </div>
             ${showQr ? `<div id="studentQrContainer" class="pt-3 border-t border-slate-200 dark:border-slate-700 flex flex-col items-center">
               <div class="w-48 h-48 rounded-2xl border border-slate-200 bg-white overflow-hidden flex items-center justify-center">
@@ -2516,7 +2523,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     function copyStudentTransferNote(){
-      const st=getPortalStudent();if(st)copyText(st.studentCode+' HP '+formatMonthDisplay(getCurrentMonth()),'nội dung CK');
+      const st=getPortalStudent();if(st)copyText(studentTransferNote(st,getCurrentMonth()),'nội dung CK');
     }
     function closeStaffReset(){document.getElementById("staffResetModal").classList.add("hidden");}
 

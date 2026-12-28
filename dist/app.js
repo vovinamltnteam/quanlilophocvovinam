@@ -186,6 +186,7 @@ const THEME_KEY='vvn_theme_v6';
     function showSession(result){acceptSnapshot(result);renderLogos();if(currentSession.mustChange)lockPasswordScreen();else enterApp();}
     function clearLocalSession(){
       document.getElementById('leaveDialog')?.close();
+      theoryRequest++;theoryAdminFiles=[];document.getElementById('theoryUploadForm')?.reset();for(const id of ['theoryAdminList','theorySpace','theoryUploadProgress','theoryBeltOptions']){const el=document.getElementById(id);if(el)el.textContent='';}
       logoReadVersion++;currentSession=null;appData=emptyData();lastConfirmed=emptyData();revision=0;portalChildId='';parentEditingPhone='';candidatePhone='';
       selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();
       currentReceiptCtx=null;
@@ -433,6 +434,147 @@ const THEME_KEY='vvn_theme_v6';
       try{await api('logout');clearLocalSession();}catch(err){showToast('Chưa thể đăng xuất khỏi máy chủ. '+err.message,'error');}
     }
 
+    // Private study material library. The server checks current belt at every download.
+    const THEORY_CHUNK_SIZE=1048576,THEORY_MAX_SIZE=10*THEORY_CHUNK_SIZE;
+    let theoryAdminFiles=[],theoryRequest=0;
+    function theoryUIKey(v){return String(v||'').normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('vi');}
+    function theorySize(n){return n===0?'0 KB':n>=1048576?(n/1048576).toLocaleString('vi-VN',{maximumFractionDigits:1})+' MB':Math.max(1,Math.ceil(n/1024))+' KB';}
+    function configureTheoryUI(){
+      if(document.getElementById('tab-theory'))return;
+      const settings=document.querySelector('.nav-tab-btn[data-tab="settings"]'),panel=document.getElementById('tab-settings');
+      if(!settings||!panel)return;
+      const btn=document.createElement('button');btn.type='button';btn.dataset.tab='theory';
+      btn.className='nav-tab-btn flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 border-transparent text-blue-100 hover:text-white';
+      btn.innerHTML='<i data-lucide="book-open" class="w-4 h-4"></i> Lý thuyết';btn.onclick=()=>switchMainTab('theory');settings.before(btn);
+      const section=document.createElement('section');section.id='tab-theory';section.className='tab-panel hidden space-y-5 tab-animate';
+      section.innerHTML=`
+        <div class="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 shadow-sm">
+          <h3 class="text-lg font-extrabold text-vvnBlue dark:text-vvnYellow mb-4">Đăng tài liệu lý thuyết</h3>
+          <form id="theoryUploadForm" class="space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label for="theoryTitle" class="block text-sm font-bold mb-1">Tên tài liệu</label><input id="theoryTitle" required maxlength="160" placeholder="VD: Lý thuyết ôn thi Lam đai" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"></div>
+              <div><label for="theoryBelt" class="block text-sm font-bold mb-1">Cấp đai áp dụng</label><input id="theoryBelt" required maxlength="80" list="theoryBeltOptions" placeholder="Chọn hoặc nhập cấp đai" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"><datalist id="theoryBeltOptions"></datalist></div>
+            </div>
+            <div><label for="theoryFile" class="block text-sm font-bold mb-1">Chọn tệp</label><input type="file" required id="theoryFile" accept=".pdf,.docx,.pptx,.xlsx" class="w-full text-sm"><p class="text-xs text-slate-500 mt-1">PDF, DOCX, PPTX, XLSX · tối đa 10 MB/tệp</p></div>
+            <div class="flex flex-wrap items-center gap-3"><button id="theoryUploadBtn" type="submit" class="px-4 py-2.5 rounded-xl bg-vvnBlue text-vvnYellow font-extrabold text-sm">Đăng tài liệu</button><p id="theoryUploadProgress" role="status" aria-live="polite" class="text-xs text-slate-500"></p></div>
+          </form>
+        </div>
+        <div class="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 shadow-sm">
+          <div class="flex flex-wrap gap-3 justify-between items-center mb-4"><h3 class="text-lg font-extrabold text-vvnBlue dark:text-vvnYellow">Kho tài liệu</h3><div class="flex flex-wrap items-center gap-2"><select id="theoryFilterBelt" aria-label="Lọc cấp đai" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm"><option value="">Tất cả cấp đai</option></select><button type="button" id="theoryRefresh" class="rounded-xl bg-slate-100 dark:bg-slate-700 px-3 py-2 font-bold text-sm">Tải lại</button></div></div>
+          <div id="theorySpace" class="text-xs text-slate-500 mb-3"></div><div id="theoryAdminList" class="space-y-2" aria-live="polite"></div>
+        </div>`;
+      panel.before(section);
+      section.querySelector('#theoryUploadForm').onsubmit=uploadTheoryFile;
+      section.querySelector('#theoryFilterBelt').onchange=renderTheoryAdminList;
+      section.querySelector('#theoryRefresh').onclick=loadTheoryAdmin;
+      section.querySelector('#theoryAdminList').addEventListener('click',event=>{
+        const button=event.target.closest('button[data-theory-action]');if(!button)return;
+        const file=theoryAdminFiles.find(x=>x.id===button.dataset.theoryId);if(!file)return;
+        if(button.dataset.theoryAction==='download')downloadTheoryFile(file,'',button);
+        if(button.dataset.theoryAction==='delete')deleteTheoryFile(file);
+        if(button.dataset.theoryAction==='edit')editTheoryFile(file);
+      });
+    }
+    function updateTheoryOptions(){
+      const belts=new Map();
+      for(const value of [...appData.students.map(s=>s.belt),...theoryAdminFiles.map(f=>f.belt)])if(value&&!belts.has(theoryUIKey(value)))belts.set(theoryUIKey(value),value);
+      const values=[...belts.entries()].sort((a,b)=>a[1].localeCompare(b[1],'vi'));
+      const data=document.getElementById('theoryBeltOptions'),sel=document.getElementById('theoryFilterBelt');
+      if(data)data.innerHTML=values.map(([,value])=>'<option value="'+esc(value)+'"></option>').join('');
+      if(sel){const prev=sel.value;sel.innerHTML='<option value="">Tất cả cấp đai</option>'+values.map(([key,value])=>'<option value="'+esc(key)+'">'+esc(value)+'</option>').join('');if(values.some(([key])=>key===prev))sel.value=prev;}
+    }
+    function theoryRow(file,isAdmin){
+      return '<div class="p-3 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-wrap gap-3 items-center justify-between"><div class="min-w-0 flex-1 break-words"><p class="font-bold text-sm">'+esc(file.title)+'</p><p class="text-xs text-slate-500 mt-1">'+esc(file.belt)+' · '+esc(file.fileType.toUpperCase())+' · '+theorySize(file.size)+'</p><p class="text-xs text-slate-500 break-all">'+esc(file.filename)+'</p></div><div class="flex flex-wrap gap-2"><button type="button" data-theory-action="download" data-theory-id="'+esc(file.id)+'" class="rounded-lg bg-blue-50 text-blue-700 px-3 py-2 font-bold text-xs">Tải xuống</button>'+(isAdmin?'<button type="button" data-theory-action="edit" data-theory-id="'+esc(file.id)+'" class="rounded-lg bg-slate-100 dark:bg-slate-700 px-3 py-2 font-bold text-xs">Sửa</button><button type="button" data-theory-action="delete" data-theory-id="'+esc(file.id)+'" class="rounded-lg bg-rose-50 text-rose-700 px-3 py-2 font-bold text-xs">Xóa</button>':'')+'</div></div>';
+    }
+    function renderTheoryAdminList(){
+      if(!allowed('admin'))return;
+      const list=document.getElementById('theoryAdminList'),key=document.getElementById('theoryFilterBelt')?.value||'';
+      if(!list)return;
+      const files=theoryAdminFiles.filter(f=>!key||theoryUIKey(f.belt)===key);
+      list.innerHTML=files.length?files.map(f=>theoryRow(f,true)).join(''):'<p class="text-sm text-slate-500">Chưa có tài liệu ở cấp đai này.</p>';
+      document.getElementById('theorySpace').textContent=theoryAdminFiles.length+' / 200 tài liệu · '+theorySize(theoryAdminFiles.reduce((sum,f)=>sum+f.size,0))+' / 100 MB';
+    }
+    async function loadTheoryAdmin(){
+      if(!allowed('admin'))return;
+      const ticket=++theoryRequest,session=currentSession.id,list=document.getElementById('theoryAdminList');
+      if(!list)return;
+      updateTheoryOptions();list.textContent='Đang tải tài liệu…';
+      try{
+        const result=await api('theory_list');
+        if(ticket!==theoryRequest||currentSession?.id!==session||!allowed('admin'))return;
+        theoryAdminFiles=result.files;updateTheoryOptions();renderTheoryAdminList();
+      }catch(e){if(ticket===theoryRequest&&currentSession?.id===session){list.textContent=e.message;if(e.status===401)clearLocalSession();}}
+    }
+    async function loadTheoryPortal(st,box){
+      if(!box)return;
+      const session=currentSession?.id;
+      box.textContent='Đang tải tài liệu…';
+      try{
+        const {files}=await api('theory_list',{studentId:st.id});
+        if(!box.isConnected||currentSession?.id!==session||getPortalStudent()?.id!==st.id)return;
+        box.innerHTML=files.length?files.map(f=>theoryRow(f,false)).join(''):'<p class="text-sm text-slate-500">Chưa có tài liệu cho cấp đai này.</p>';
+        box.onclick=e=>{const button=e.target.closest('button[data-theory-action="download"]');if(!button)return;const file=files.find(x=>x.id===button.dataset.theoryId);if(file)downloadTheoryFile(file,st.id,button);};
+      }catch(e){if(box.isConnected&&currentSession?.id===session){box.textContent=e.message;if(e.status===401)clearLocalSession();}}
+    }
+    function arrayToTheoryBase64(buffer){
+      const bytes=new Uint8Array(buffer),parts=[];for(let i=0;i<bytes.length;i+=16384)parts.push(String.fromCharCode(...bytes.subarray(i,i+16384)));return btoa(parts.join(''));
+    }
+    async function uploadTheoryFile(e){
+      e.preventDefault();if(!guard('admin')||busy)return;
+      const form=e.currentTarget,file=document.getElementById('theoryFile').files[0];
+      const title=document.getElementById('theoryTitle').value.trim(),belt=document.getElementById('theoryBelt').value.trim(),progress=document.getElementById('theoryUploadProgress');
+      if(!file||!title||!belt)return showToast('Nhập tên, cấp đai và chọn tài liệu.','warning');
+      if(!/\.(pdf|docx|pptx|xlsx)$/i.test(file.name)||file.size<1||file.size>THEORY_MAX_SIZE)return showToast('Chỉ nhận PDF, DOCX, PPTX, XLSX tối đa 10 MB/tệp.','error');
+      if(!confirm('Đăng tài liệu cho tất cả môn sinh cấp đai “'+belt+'” và phụ huynh đã liên kết?'))return;
+      let fileId='',published=false;const session=currentSession.id;setBusy(true);
+      try{
+        progress.textContent='Đang chuẩn bị tải lên…';
+        const start=await api('theory_begin',{title,belt,filename:file.name,size:file.size});fileId=start.fileId;
+        for(let i=0;i<start.parts;i++){
+          if(currentSession?.id!==session||!allowed('admin'))throw Error('Phiên đăng nhập đã thay đổi.');
+          const content=arrayToTheoryBase64(await file.slice(i*THEORY_CHUNK_SIZE,(i+1)*THEORY_CHUNK_SIZE).arrayBuffer());
+          await api('theory_chunk',{fileId,index:i,content});progress.textContent='Đang tải lên '+Math.round((i+1)/start.parts*100)+'%';
+        }
+        await api('theory_finish',{fileId});published=true;form.reset();progress.textContent='Đã đăng tài liệu.';showToast('Đã đăng tài liệu theo cấp đai.');
+        await loadTheoryAdmin();
+      }catch(err){
+        // Do not delete after a potentially successful publish whose response was lost.
+        if(fileId&&!published&&currentSession?.id===session){try{await api('theory_cancel',{fileId});}catch{}}
+        progress.textContent='Không xác nhận được lượt đăng. Tải lại danh sách để kiểm tra.';showToast(err.message,'error');if(err.status===401)clearLocalSession();
+      }finally{setBusy(false);}
+    }
+    async function downloadTheoryFile(file,studentId,button){
+      if(busy||!currentSession)return;
+      const session=currentSession.id;const valid=()=>currentSession?.id===session&&(allowed('admin')||getPortalStudent()?.id===studentId);
+      const original=button?.textContent;let url,anchor;setBusy(true);
+      try{
+        const chunks=[];
+        for(let i=0;i<file.parts;i++){
+          if(!valid())throw Error('Đã đổi hồ sơ hoặc phiên đăng nhập.');
+          if(button)button.textContent='Tải '+(i+1)+'/'+file.parts;
+          const {content}=await api('theory_download',{fileId:file.id,studentId,index:i});
+          const raw=atob(content),bytes=new Uint8Array(raw.length);for(let j=0;j<raw.length;j++)bytes[j]=raw.charCodeAt(j);
+          chunks.push(bytes);
+        }
+        if(!valid()||chunks.reduce((sum,c)=>sum+c.length,0)!==file.size)throw Error('Tài liệu không còn khả dụng hoặc tải chưa đủ.');
+        // Download only; never render uploaded active content in the application origin.
+        url=URL.createObjectURL(new Blob(chunks,{type:'application/octet-stream'}));anchor=document.createElement('a');anchor.href=url;anchor.download=file.filename;document.body.appendChild(anchor);anchor.click();showToast('Đã tải tài liệu.');
+      }catch(e){showToast(e.message,'error');if(e.status===401)clearLocalSession();}
+      finally{anchor?.remove();if(url)setTimeout(()=>URL.revokeObjectURL(url),30000);if(button)button.textContent=original;setBusy(false);}
+    }
+    async function deleteTheoryFile(file){
+      if(!guard('admin')||busy||!confirm('Xóa tài liệu “'+file.title+'”? Môn sinh sẽ không còn tải được.'))return;
+      setBusy(true);try{await api('theory_delete',{fileId:file.id});showToast('Đã xóa tài liệu.');await loadTheoryAdmin();}catch(e){showToast(e.message,'error');if(e.status===401)clearLocalSession();}finally{setBusy(false);}
+    }
+    async function editTheoryFile(file){
+      if(!guard('admin')||busy)return;
+      const title=prompt('Tên tài liệu:',file.title);if(title===null)return;
+      const belt=prompt('Cấp đai áp dụng (khớp với hồ sơ môn sinh):',file.belt);if(belt===null)return;
+      if(!title.trim()||!belt.trim())return showToast('Tên và cấp đai không được để trống.','warning');
+      if(theoryUIKey(belt)!==theoryUIKey(file.belt)&&!confirm('Đổi cấp đai sẽ thay đổi nhóm môn sinh có quyền tải. Tiếp tục?'))return;
+      setBusy(true);try{await api('theory_edit',{fileId:file.id,title,belt});showToast('Đã cập nhật tài liệu.');await loadTheoryAdmin();}catch(e){showToast(e.message,'error');if(e.status===401)clearLocalSession();}finally{setBusy(false);}
+    }
+
     function switchMainTab(tabId) {
       if(tabId!=='students'){selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();}
       if (!currentSession || isFamilyPortal() || (currentSession.role==='coach' && tabId!=='attendance')) return;
@@ -445,12 +587,13 @@ const THEME_KEY='vvn_theme_v6';
           : 'nav-tab-btn flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 border-transparent text-blue-100 hover:text-white';
       });
       document.querySelectorAll('.nav-tab-btn').forEach(b=>{b.classList.toggle('hidden',currentSession.role==='coach'&&b.dataset.tab!=='attendance');b.setAttribute('aria-current',b.dataset.tab===tabId?'page':'false');});
-      document.getElementById('pageTitle').textContent=({dashboard:'Tổng quan',students:'Quản lý môn sinh',attendance:'Điểm danh',tuition:'Học phí & sổ quỹ',settings:'Cấu hình hệ thống'})[tabId];
+      document.getElementById('pageTitle').textContent=({dashboard:'Tổng quan',students:'Quản lý môn sinh',attendance:'Điểm danh',tuition:'Học phí & sổ quỹ',settings:'Cấu hình hệ thống',theory:'Tài liệu lý thuyết'})[tabId];
       if (tabId === 'dashboard') renderDashboard();
       if (tabId === 'students') renderStudents();
       if (tabId === 'attendance') renderAttendanceTable();
       if (tabId === 'tuition') { renderTuitionTable(); renderLedger(); }
       if (tabId === 'settings') renderSettings();
+      if (tabId === 'theory') loadTheoryAdmin();
       if (window.lucide) lucide.createIcons();
     }
 
@@ -521,7 +664,14 @@ const THEME_KEY='vvn_theme_v6';
               <p class="text-[11px] text-slate-500 mt-2">Quét mã QR bằng ứng dụng ngân hàng để thanh toán</p>
             </div>` : ''}
           </div>`}
-        </div>`;
+        </div>
+        <section class="px-5 pb-5">
+          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700">
+            <div class="flex items-center justify-between gap-2 mb-3"><h3 class="font-extrabold text-vvnBlue dark:text-vvnYellow">Tài liệu lý thuyết</h3><span class="text-xs font-bold text-slate-500">${esc(s.belt)}</span></div>
+            <div id="theoryPortalList" class="space-y-2" aria-live="polite"></div>
+          </div>
+        </section>`;
+      loadTheoryPortal(s,card.querySelector('#theoryPortalList'));
     }
 
     function openChangeStudentPwdModal() {
@@ -1266,6 +1416,53 @@ const THEME_KEY='vvn_theme_v6';
       const gender=document.getElementById('stuGender');if(gender&&!Array.from(gender.options).some(o=>o.value===''))gender.add(new Option('Chưa xác định',''),0);
     }
 
+    // Birth date is used only as an explicitly issued first-login password.
+    function studentBirthDatePassword(dob){
+      if(typeof dob!=='string'||!/^(19|20)\d{2}-\d{2}-\d{2}$/.test(dob)||dob>dateVN())return '';
+      const d=new Date(dob+'T00:00:00Z');
+      if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==dob)return '';
+      return dob.slice(8,10)+dob.slice(5,7)+dob.slice(0,4);
+    }
+    function configureStudentBirthPasswordUI(stuId){
+      const input=document.getElementById('stuPasswordInput'),dob=document.getElementById('stuDob');
+      if(!input||!dob)return;
+      let choice=document.getElementById('stuUseBirthPassword');
+      if(!choice){
+        const row=document.createElement('div');
+        row.className='mt-3 space-y-1';
+        const label=document.createElement('label');label.className='flex items-center gap-2 text-sm font-bold text-amber-900 dark:text-amber-200';
+        choice=document.createElement('input');choice.type='checkbox';choice.id='stuUseBirthPassword';choice.className='h-4 w-4';
+        label.append(choice,document.createTextNode('Tự tạo mật khẩu ban đầu từ ngày sinh (DDMMYYYY)'));
+        const hint=document.createElement('p');hint.id='stuBirthPasswordHint';hint.className='text-xs text-slate-600 dark:text-slate-300';
+        row.append(label,hint);
+        input.parentElement.after(row);
+        const refresh=()=>{
+          const value=studentBirthDatePassword(dob.value);
+          if(choice.disabled)return;
+          if(choice.dataset.autoDob==='1'){
+            choice.checked=!!value;
+            if(!value){input.value='';hint.textContent='Nhập đủ ngày sinh để tự tạo mật khẩu 8 số, hoặc lưu hồ sơ chưa cấp tài khoản.';return;}
+          }
+          if(!choice.checked)return;
+          input.type='password';input.value=value;
+          hint.textContent=value?'Đã tự tạo mật khẩu tạm 8 số. Phải xác nhận cấp và đổi ngay ở lần đăng nhập đầu tiên.':'Cần nhập đúng ngày, tháng, năm sinh (không chỉ năm sinh).';
+        };
+        choice.addEventListener('change',()=>{
+          choice.dataset.autoDob='0';
+          if(choice.checked)refresh();
+          else{input.value='';hint.textContent='Có thể cấp mật khẩu ngẫu nhiên thay cho ngày sinh.';}
+        });
+        dob.addEventListener('input',refresh);dob.addEventListener('change',refresh);
+        input.addEventListener('input',()=>{choice.dataset.autoDob='0';if(choice.checked){choice.checked=false;hint.textContent='Đang sử dụng mật khẩu do quản trị viên nhập.';}});
+      }
+      choice.checked=false;
+      choice.disabled=!!stuId&&studentHasAccount(stuId);
+      choice.dataset.autoDob=stuId?'0':'1';
+      document.getElementById('stuBirthPasswordHint').textContent=choice.disabled
+        ?'Môn sinh đã có tài khoản; giữ nguyên hoặc cấp lại mật khẩu ngẫu nhiên.'
+        :stuId?'Chỉ cấp khi xác minh môn sinh/phụ huynh và sẵn sàng đổi ngay. Ngày sinh dễ đoán.':'Nhập đủ ngày sinh để tự tạo mật khẩu tạm. Xác nhận cấp khi lưu; có thể bỏ tích.';
+    }
+
     function openStudentModal(stuId = '') {
       if(!guard('admin'))return;
       const s = stuId ? appData.students.find(x => x.id === stuId) : null;
@@ -1293,6 +1490,7 @@ const THEME_KEY='vvn_theme_v6';
       document.getElementById('stuExamBatch').value=s?.examBatch||'';
       document.getElementById('stuBeltDate').value=s?.beltDate||'';
       document.getElementById('stuPasswordInput').type='password';document.getElementById('stuPasswordInput').value='';
+      configureStudentBirthPasswordUI(stuId);
       document.getElementById('studentModal').classList.remove('hidden');
       if (window.lucide) lucide.createIcons();
     }
@@ -1310,6 +1508,8 @@ const THEME_KEY='vvn_theme_v6';
 
     function resetStudentPwdInForm() {
       if(!guard('admin'))return;
+      const choice=document.getElementById('stuUseBirthPassword');
+      if(choice){choice.checked=false;choice.dataset.autoDob='0';document.getElementById('stuBirthPasswordHint').textContent='Đang sử dụng mật khẩu tạm ngẫu nhiên.';}
       const p=crypto.randomUUID().replace(/-/g,'').slice(0,16);
       const input=document.getElementById('stuPasswordInput');input.type='text';input.value=p;
       showToast('Đã tạo mật khẩu tạm. Bấm lưu để áp dụng.');
@@ -1348,8 +1548,16 @@ const THEME_KEY='vvn_theme_v6';
       if (!obj.name || !obj.studentCode) return showToast('Cần nhập họ tên và mã môn sinh.', 'error');
       if(appData.students.some(x=>x.id!==id&&normalizeVN(x.studentCode)===normalizeVN(obj.studentCode))) return showToast('Mã môn sinh đã tồn tại.', 'error');
       if(obj.discount>obj.baseFee) return showToast('Miễn giảm không được vượt học phí gốc.', 'error');
+      const birthChoice=document.getElementById('stuUseBirthPassword');
+      if(birthChoice?.dataset.autoDob==='1'&&!id){birthChoice.checked=!!studentBirthDatePassword(obj.dob);document.getElementById('stuPasswordInput').value=studentBirthDatePassword(obj.dob);}
       const password=document.getElementById('stuPasswordInput').value;
       if(password&&!validPassword(password))return showToast('Mật khẩu tạm cần từ 8 ký tự.','error');
+      const useBirthDate=!!document.getElementById('stuUseBirthPassword')?.checked;
+      if(useBirthDate){
+        if(id&&studentHasAccount(id))return showToast('Môn sinh đã có tài khoản; không cấp lại bằng ngày sinh.','error');
+        if(!studentBirthDatePassword(obj.dob))return showToast('Cần nhập đầy đủ ngày, tháng, năm sinh hợp lệ.','error');
+        if(!confirm('Cấp mật khẩu tạm theo ngày sinh cho '+obj.name+'? Ngày sinh dễ đoán. Chỉ cấp khi đã xác minh người dùng và họ sẵn sàng đổi mật khẩu ngay.'))return;
+      }
       if (id) {
         const idx = appData.students.findIndex(x => x.id === id);
         if (idx >= 0) appData.students[idx] = obj;
@@ -1360,9 +1568,9 @@ const THEME_KEY='vvn_theme_v6';
       }
       if(!await saveAppData())return;
       document.getElementById('stuEditId').value=obj.id;
-      if(password){
+      if(password||useBirthDate){
         setBusy(true);
-        try{acceptSnapshot(await api('student_password',{studentId:obj.id,password}));showToast('Đã lưu hồ sơ và cấp mật khẩu tạm. Cần đổi ở lần đăng nhập đầu tiên.');}
+        try{acceptSnapshot(await api('student_password',useBirthDate?{studentId:obj.id,mode:'dob'}:{studentId:obj.id,password}));showToast('Đã lưu hồ sơ và cấp mật khẩu tạm. Cần đổi ở lần đăng nhập đầu tiên.');}
         catch(e){showToast('Hồ sơ đã lưu nhưng tài khoản chưa cấp được: '+e.message,'error');return;}
         finally{setBusy(false);}
       }else showToast('Đã lưu hồ sơ lên máy chủ.');
@@ -2242,6 +2450,7 @@ const THEME_KEY='vvn_theme_v6';
       configureClubLogoUI();
       configureExcusedAttendanceUI();
       configureStudentSelectionUI();
+      configureTheoryUI();
       document.getElementById('globalMonthPicker').value=currentMonthVN();
       document.getElementById('stuDob').max=dateVN();document.getElementById('stuBeltDate').max=dateVN();
       renderLogos();switchLoginTab(readRememberedLogin()?.role||'admin');

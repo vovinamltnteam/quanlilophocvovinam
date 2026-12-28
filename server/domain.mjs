@@ -28,6 +28,13 @@ const image=v=>{v=clean(v,650000);if(v&&!/^data:image\/(?:png|jpeg|webp|gif);bas
 export const emptyState=()=>({students:[],attendance:{},tuition:{},ledger:[],logo:'',logoScale:100,bankInfo:{bankName:'',accountNo:'',accountHolder:'',qrImage:'',qrScale:100,qrFit:'contain',showQr:false}});
 function unique(list,field){if(new Set(list.map(v=>String(v[field]).toLowerCase())).size!==list.length)fail('Dữ liệu trùng mã hoặc định danh.');}
 export function dateVN(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+// Complete valid birth dates only: never infer a day/month from a birth year.
+export function birthDatePassword(dob){
+  if(typeof dob!=='string'||!/^(19|20)\d{2}-\d{2}-\d{2}$/.test(dob)||dob>dateVN())return '';
+  const d=new Date(dob+'T00:00:00Z');
+  if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==dob)return '';
+  return dob.slice(8,10)+dob.slice(5,7)+dob.slice(0,4);
+}
 // The original status is the baseline; dated transitions never change past months.
 export function studentStatusOn(st,day=dateVN()){
   let status=st.status;

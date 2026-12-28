@@ -322,11 +322,17 @@ const THEME_KEY='vvn_theme_v6';
     }
     function configureLoginFamilyUI(){
       const studentTab=document.getElementById('loginTabStudent'),group=studentTab?.parentElement;
-      if(group&&!document.getElementById('loginTabParent')){
-        group.classList.remove('grid-cols-3');group.classList.add('grid-cols-2','sm:grid-cols-4');
-        const parent=document.createElement('button');parent.type='button';parent.id='loginTabParent';parent.textContent='Phụ huynh';parent.onclick=()=>switchLoginTab('parent');group.append(parent);
-        studentTab.textContent='Môn sinh';
+      if(group){
+        group.classList.remove('grid-cols-2','sm:grid-cols-4');group.classList.add('grid-cols-3');
+        document.getElementById('loginTabParent')?.remove();
+        studentTab.textContent='Môn sinh / Phụ huynh';studentTab.onclick=()=>switchLoginTab('family');
         const coach=document.getElementById('loginTabCoach');if(coach){coach.textContent='HLV';coach.title='Huấn luyện viên';}
+      }
+      const userInput=document.getElementById('loginUserInput');
+      if(userInput&&!document.getElementById('familyLoginTypeWrap')){
+        const chooser=document.createElement('div');chooser.id='familyLoginTypeWrap';chooser.className='hidden';
+        chooser.innerHTML='<label for="familyLoginType" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Loại tài khoản</label><select id="familyLoginType" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm"><option value="family">Tự nhận diện</option><option value="student">Môn sinh</option><option value="parent">Phụ huynh</option></select>';
+        userInput.parentElement.after(chooser);
       }
       const password=document.getElementById('loginPassInput');
       if(password&&!document.getElementById('loginShowPass')){
@@ -350,12 +356,16 @@ const THEME_KEY='vvn_theme_v6';
       configureParentSettingsUI();
     }
     function switchLoginTab(mode) {
-      if(loginInFlight||!['admin','coach','student','parent'].includes(mode))return;
+      if(['student','parent'].includes(mode))mode='family';
+      if(loginInFlight||!['admin','coach','family'].includes(mode))return;
       loginMode = mode;
+      const family=mode==='family',familyWrap=document.getElementById('familyLoginTypeWrap'),familyChoice=document.getElementById('familyLoginType');
+      if(familyWrap)familyWrap.classList.toggle('hidden',!family);
+      if(familyChoice)familyChoice.value='family';
       const tabs = {
         admin: document.getElementById('loginTabAdmin'),
         coach: document.getElementById('loginTabCoach'),
-        student: document.getElementById('loginTabStudent'), parent:document.getElementById('loginTabParent')
+        family: document.getElementById('loginTabStudent')
       };
       Object.entries(tabs).forEach(([k, el]) => {
         if (!el) return;
@@ -370,25 +380,25 @@ const THEME_KEY='vvn_theme_v6';
       const hintBox = document.getElementById('loginHintBox');
       document.getElementById('loginError')?.classList.add('hidden');
 
-      userLabel.textContent=mode==='parent'?'Số điện thoại phụ huynh':mode==='student'?'Mã môn sinh hoặc SĐT cá nhân':mode==='coach'?'Email / tài khoản HLV':'Tài khoản quản trị';
-      userInput.placeholder=mode==='parent'?'Nhập số điện thoại':mode==='student'?'Nhập mã hoặc SĐT cá nhân':mode==='coach'?'Nhập email / tài khoản':'Nhập tài khoản';
-      userInput.inputMode=mode==='parent'?'tel':'text';
-      const remembered=readRememberedLogin();
-      userInput.value=remembered?.role===mode?remembered.username:'';
+      userLabel.textContent=family?'Mã môn sinh hoặc số điện thoại':mode==='coach'?'Email / tài khoản HLV':'Tài khoản quản trị';
+      userInput.placeholder=family?'Nhập mã môn sinh hoặc SĐT':mode==='coach'?'Nhập email / tài khoản':'Nhập tài khoản';
+      userInput.inputMode='text';
+      const remembered=readRememberedLogin(),rememberMatches=family?['student','parent'].includes(remembered?.role):remembered?.role===mode;
+      userInput.value=rememberMatches?remembered.username:'';
       const remember=document.getElementById('loginRememberUser'),show=document.getElementById('loginShowPass'),pw=document.getElementById('loginPassInput');
-      if(remember)remember.checked=remembered?.role===mode;
+      if(remember)remember.checked=rememberMatches;
       if(show)show.checked=false;
       if(pw){pw.type='password';pw.value='';}
       passLabel.textContent='Mật khẩu';
-      hintBox.textContent=mode==='parent'?'Dùng số điện thoại phụ huynh đã được Admin cấp tài khoản. Quên mật khẩu: liên hệ quản trị viên.':mode==='student'?'Dùng mã môn sinh hoặc SĐT cá nhân không trùng. Quên mật khẩu: liên hệ quản trị viên.':'Đăng nhập bằng tài khoản do quản trị viên cấp. Dữ liệu được lưu trên máy chủ.';
+      hintBox.textContent=family?'Môn sinh: mã hoặc SĐT cá nhân. Phụ huynh: SĐT đã được cấp tài khoản. Nếu dùng chung SĐT, có thể chọn loại tài khoản.':'Đăng nhập bằng tài khoản do quản trị viên cấp. Dữ liệu được lưu trên máy chủ.';
     }
 
     async function handleLogin(e) {
       e.preventDefault();if(loginInFlight)return;loginInFlight=true;const btn=e.currentTarget.querySelector('[type=submit]');btn.disabled=true;
       try{
-        const username=document.getElementById('loginUserInput').value.trim(),password=document.getElementById('loginPassInput').value,role=loginMode,remember=!!document.getElementById('loginRememberUser')?.checked;
+        const username=document.getElementById('loginUserInput').value.trim(),password=document.getElementById('loginPassInput').value,choice=document.getElementById('familyLoginType')?.value,role=loginMode==='family'&&['student','parent'].includes(choice)?choice:loginMode,remember=!!document.getElementById('loginRememberUser')?.checked;
         const result=await api('login',{username,password,role});
-        rememberLogin(role,username,remember);
+        rememberLogin(result.session.role,username,remember);
         portalChildId='';showSession(result);
         document.getElementById('loginPassInput').value='';
       }catch(err){const el=document.getElementById('loginError');el.textContent=err.message;el.classList.remove('hidden');}
@@ -703,7 +713,7 @@ const THEME_KEY='vvn_theme_v6';
       const card = document.getElementById('studentPortalCard');
       if(!card||!isFamilyPortal())return;
       const s=getPortalStudent(),selector=document.getElementById('parentChildSelector'),picker=document.getElementById('parentChildPicker');
-      if(selector)selector.classList.toggle('hidden',!allowed('parent')||!appData.students.length);
+      if(selector)selector.classList.toggle('hidden',!allowed('parent')||appData.students.length<=1);
       if(picker&&allowed('parent')){
         picker.innerHTML=appData.students.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.studentCode)+'</option>').join('');
         picker.value=portalChildId;

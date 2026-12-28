@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {getPool,transaction} from '../server/db.mjs';
-import {AppError,loginName,publicAccount,scopedState,applyAdmin,mergeCoach} from '../server/domain.mjs';
+import {AppError,loginName,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach} from '../server/domain.mjs';
 import {sha,token,hashPassword,verifyPassword,passwordOK,equalSecret,cookieValue,sessionCookie} from '../server/security.mjs';
 const fail=(status,msg)=>{throw new AppError(status,msg);};
 const json=(status,body,cookie)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff',...(cookie?{'Set-Cookie':cookie}:{})}});
@@ -16,7 +16,7 @@ async function setupNeeded(c){return !(await c.query('select id from vovinam.acc
 function requireRole(a,role){if(a.role!==role)fail(403,'Bạn không có quyền thao tác.');}
 async function snapshot(c,a){
   const state=await findState(c);
-  const accounts=a.role==='admin'?(await c.query('select id,login,display_name,role,student_id,clubs,active from vovinam.accounts where active=true order by role,login')).rows:[];
+  const accounts=a.role==='admin'?(await c.query('select id,login,display_name,role,student_id,clubs,active,parent_student_ids from vovinam.accounts where active=true or role=\'parent\' order by role,login')).rows:[];
   const st=state.data.students.find(s=>s.id===a.student_id);
   if(a.role==='student'&&!st)fail(403,'Hồ sơ môn sinh chưa được liên kết.');
   return {session:publicAccount(a,st),revision:state.revision,data:a.must_change?null:scopedState(state.data,a,accounts)};
@@ -45,7 +45,25 @@ const readBody=async(req)=>{
   try{const data=JSON.parse(raw);if(!data||typeof data!=='object'||Array.isArray(data))throw Error();return data;}catch{fail(400,'JSON không hợp lệ.');}
 };
 const cleanName=(s)=>{s=String(s||'').trim();if(!s||s.length>160)fail(400,'Tên không hợp lệ.');return s;};
-const roleOf=(v)=>{if(!['admin','coach','student'].includes(v))fail(400,'Vai trò không hợp lệ.');return v;};
+const roleOf=(v)=>{if(!['admin','coach','student','parent'].includes(v))fail(400,'Vai trò không hợp lệ.');return v;};
+const parentPhone=v=>{const phone=normalizePhone(v);if(!phone)fail(400,'Số điện thoại di động không hợp lệ.');return phone;};
+function validateParentLinks(data,phone,ids){
+  if(!Array.isArray(ids)||!ids.length||ids.length>30||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!data.students.some(s=>s.id===id&&normalizePhone(s.phone)===phone)))
+    fail(400,'Chọn môn sinh có đúng số điện thoại phụ huynh đã xác minh (tối đa 30).');
+  return ids;
+}
+// If a phone changes or a profile is deleted, remove stale links permanently.
+async function reconcileParentLinks(c,data){
+  const people=(await c.query("select * from vovinam.accounts where role='parent' for update")).rows;
+  const students=new Map(data.students.map(s=>[s.id,s]));
+  for(const a of people){
+    const old=a.parent_student_ids||[],next=old.filter(id=>students.has(id)&&parentCanView(a,students.get(id)));
+    if(next.length!==old.length){
+      await c.query('update vovinam.accounts set parent_student_ids=$1::jsonb where id=$2',[JSON.stringify(next),a.id]);
+      await c.query('delete from vovinam.sessions where account_id=$1',[a.id]);
+    }
+  }
+}
 const ipKey=req=>(req.headers.get('x-vercel-forwarded-for')||req.headers.get('x-forwarded-for')||'local').split(',')[0].trim().slice(0,100);
 const DUMMY_HASH='scrypt-v1$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000';
 export async function handle(req){
@@ -67,16 +85,29 @@ export async function handle(req){
       });return json(200,result.v,sessionCookie(result.t,req));
     }
     if(action==='login'){
-      const role=roleOf(b.role),username=loginName(b.username);
-      await throttle('login-ip:'+ipKey(req),40);await throttle('login-user:'+role+':'+username,8);
+      const role=roleOf(b.role);
+      await throttle('login-ip:'+ipKey(req),40);
+      // Student code remains the primary identifier; phone is a secondary alias only when unique.
+      const raw=typeof b.username==='string'?b.username.trim():'';
+      const phone=(role==='student'||role==='parent')?normalizePhone(raw):'';
+      const username=role==='parent'?(phone||'invalid-phone'):role==='student'?(phone||loginName(raw)):loginName(raw);
+      await throttle('login-user:'+role+':'+username,8);
       const state=role==='student'?await findState(pool):null;
-      const st=state?.data.students.find(s=>s.studentCode.toLowerCase()===username);
+      const stByCode=state?.data.students.find(s=>s.studentCode.toLowerCase()===raw.toLowerCase());
+      const matches=phone&&state?state.data.students.filter(s=>normalizePhone(s.personalPhone)===phone):[];
+      const st=stByCode||(matches.length===1?matches[0]:null);
       const {rows}=role==='student'?(st?await pool.query('select * from vovinam.accounts where student_id=$1 and role=\'student\' and active=true',[st.id]):{rows:[]}):await pool.query('select * from vovinam.accounts where login=$1 and role=$2 and active=true',[username,role]);
-      const a=rows[0];const passwordMatch=await verifyPassword(b.password,a?.password_hash||DUMMY_HASH);
+      const a=rows[0];if(a)await throttle('login-account:'+a.id,8);const passwordMatch=await verifyPassword(b.password,a?.password_hash||DUMMY_HASH);
       if(!a||!passwordMatch)fail(401,'Tài khoản hoặc mật khẩu không chính xác.');
       const result=await transaction(async c=>{
         const v=(await c.query('select * from vovinam.accounts where id=$1 and active=true for update',[a.id])).rows[0];
         if(!v||v.password_hash!==a.password_hash)fail(401,'Vui lòng đăng nhập lại.');
+        if(role==='student'){
+          const current=await findState(c);
+          const exact=current.data.students.find(s=>s.studentCode.toLowerCase()===raw.toLowerCase());
+          const alias=phone?current.data.students.filter(s=>normalizePhone(s.personalPhone)===phone):[];
+          if((exact||(alias.length===1?alias[0]:null))?.id!==v.student_id)fail(401,'Vui lòng đăng nhập lại.');
+        }
         await c.query('delete from vovinam.sessions where expires_at<=now()');
         await c.query('delete from vovinam.rate_limits where window_at<now()-interval \'1 day\'');
         await audit(c,v,'login');return {t:await createSession(c,v),v:await snapshot(c,v)};
@@ -108,6 +139,7 @@ export async function handle(req){
         if(Buffer.byteLength(JSON.stringify(data))>2_700_000)fail(413,'Kho dữ liệu đã vượt giới hạn phiên bản này. Cần nâng cấp lưu theo bảng phân trang.');
         const result=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
         if(count(result)!==1)fail(409,'Dữ liệu đã thay đổi.');
+        if(a.role==='admin')await reconcileParentLinks(c,data);
         await audit(c,a,a.role==='coach'?'attendance_saved':'data_saved',result.rows[0].revision);
         return await snapshot(c,a);
       });return json(200,result);
@@ -133,17 +165,37 @@ export async function handle(req){
         for(const rows of Object.values(old.data.tuition||{}))
           for(const id of Object.keys(rows||{}))
             if(targets.has(id))protectedIds.add(id);
-        if(protectedIds.size)fail(409,'Có môn sinh đã có lịch sử điểm danh hoặc học phí nên chưa xóa hồ sơ nào. Hãy chuyển sang Nghỉ học để bảo toàn lịch sử.');
+        for(const s of selected)if(s.statusHistory?.length)protectedIds.add(s.id);
+        if(protectedIds.size)fail(409,'Có môn sinh đã có lịch sử trạng thái, điểm danh hoặc học phí nên chưa xóa hồ sơ nào. Hãy chuyển sang Nghỉ học để bảo toàn lịch sử.');
         const data=structuredClone(old.data);
         data.students=data.students.filter(s=>!targets.has(s.id));
         // Remove only empty attendance placeholders; retain audit-referenced accounts.
         for(const rows of Object.values(data.attendance||{}))for(const id of ids)delete rows[id];
+        await reconcileParentLinks(c,data);
         await c.query("update vovinam.accounts set active=false where role='student' and student_id=any($1::text[])",[ids]);
         await c.query("delete from vovinam.sessions where account_id in (select id from vovinam.accounts where role='student' and student_id=any($1::text[]))",[ids]);
         const result=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
         if(count(result)!==1)fail(409,'Dữ liệu đã thay đổi.');
         await c.query("insert into vovinam.audit_log(actor_id,event,revision) select $1,'student_deleted:'||target_id,$3 from unnest($2::text[]) as t(target_id)",[a.id,ids,result.rows[0].revision]);
         return {...await snapshot(c,a),deletedCount:ids.length};
+      });return json(200,response);
+    }
+    if(action==='parent_create'||action==='parent_links'){
+      requireRole(actor,'admin');const phone=parentPhone(b.username),name=cleanName(b.name);
+      const hash=action==='parent_create'?await hashPassword(b.password):null;
+      const response=await transaction(async c=>{
+        const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change)fail(403,'Hãy đổi mật khẩu.');
+        const state=await findState(c,true),ids=validateParentLinks(state.data,phone,b.studentIds);
+        const target=(await c.query("select * from vovinam.accounts where role='parent' and login=$1 for update",[phone])).rows[0];
+        if(action==='parent_create'){
+          if(target)fail(409,'Số điện thoại này đã có tài khoản phụ huynh. Hãy cập nhật liên kết hoặc cấp lại mật khẩu.');
+          await c.query("insert into vovinam.accounts(id,login,display_name,role,parent_student_ids,password_hash,must_change) values($1,$2,$3,'parent',$4::jsonb,$5,true)",[randomUUID(),phone,name,JSON.stringify(ids),hash]);
+        }else{
+          if(!target)fail(404,'Không tìm thấy tài khoản phụ huynh.');
+          await c.query('update vovinam.accounts set parent_student_ids=$1::jsonb,display_name=$2 where id=$3',[JSON.stringify(ids),name,target.id]);
+          await c.query('delete from vovinam.sessions where account_id=$1',[target.id]);
+        }
+        await audit(c,a,action,state.revision);return snapshot(c,a);
       });return json(200,response);
     }
     if(action==='account_create'||action==='student_password'){
@@ -158,7 +210,7 @@ export async function handle(req){
           else await c.query('insert into vovinam.accounts(id,login,display_name,role,student_id,password_hash,must_change) values($1,$2,$3,\'student\',$4,$5,true)',[randomUUID(),'student:'+st.id,st.name,st.id,hash]);
           await audit(c,a,'student_password_updated',state.revision);
         }else{
-          const role=roleOf(b.role);if(role==='student')fail(400,'Cấp tài khoản môn sinh qua hồ sơ môn sinh.');
+          const role=roleOf(b.role);if(role==='student'||role==='parent')fail(400,'Cấp tài khoản môn sinh hoặc phụ huynh trong mục tương ứng.');
           const username=loginName(b.username),name=cleanName(b.name||username);
           const clubs=role==='coach'?b.clubs:[];
           if(!Array.isArray(clubs)||clubs.length>30||role==='coach'&&(!clubs.length||clubs.some(v=>typeof v!=='string'||!state.data.students.some(s=>s.clb===v))))fail(400,'CLB không hợp lệ.');
@@ -170,7 +222,7 @@ export async function handle(req){
       });return json(200,response);
     }
     if(action==='account_disable'||action==='account_reset'){
-      requireRole(actor,'admin');const role=roleOf(b.role),username=loginName(b.username),hash=action==='account_reset'?await hashPassword(b.password):null;
+      requireRole(actor,'admin');const role=roleOf(b.role),username=role==='parent'?parentPhone(b.username):loginName(b.username),hash=action==='account_reset'?await hashPassword(b.password):null;
       const response=await transaction(async c=>{
         const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change)fail(403,'Hãy đổi mật khẩu.');
         await findState(c,true);

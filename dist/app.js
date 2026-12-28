@@ -185,6 +185,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     function showSession(result){acceptSnapshot(result);renderLogos();if(currentSession.mustChange)lockPasswordScreen();else enterApp();}
     function clearLocalSession(){
+      resetAttendanceQueue();
       document.getElementById('leaveDialog')?.close();
       theoryRequest++;theoryAdminFiles=[];theoryUploadBelts=[];theoryEditBelts=[];theoryEditingFile=null;document.getElementById('theoryEditForm')?.reset();if(document.getElementById('theoryEditDialog')?.open)document.getElementById('theoryEditDialog').close();document.getElementById('theoryUploadForm')?.reset();syncTheoryFileSelection();for(const id of ['theoryAdminList','theorySpace','theoryUploadProgress','theoryBeltOptions','theoryBeltChoices','theoryEditBeltChoices','theoryBeltCount','theoryEditBeltCount']){const el=document.getElementById(id);if(el)el.textContent='';}
       logoReadVersion++;currentSession=null;appData=emptyData();lastConfirmed=emptyData();revision=0;portalChildId='';parentEditingPhone='';candidatePhone='';
@@ -752,6 +753,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     function switchMainTab(tabId) {
+      if(attendanceOwnsBusy&&tabId!=='attendance'){showToast('Hãy lưu điểm danh trước khi chuyển mục.','warning');return;}
       if(tabId!=='students'){selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();}
       if (!currentSession || isFamilyPortal() || (currentSession.role==='coach' && tabId!=='attendance')) return;
       document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
@@ -774,6 +776,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     function onGlobalMonthChange() {
+      if(attendanceOwnsBusy){const picker=document.getElementById('globalMonthPicker');if(picker&&attendanceLockedMonth)picker.value=attendanceLockedMonth;return;}
       if (isFamilyPortal()) {
         renderStudentPortalCard();
         return;
@@ -1907,64 +1910,219 @@ const THEME_KEY='vvn_theme_v6';
       return appData.students.filter(s=>attendanceMonthStudent(s,getCurrentMonth())&&(clb==='all'||s.clb.trim()===clb));
     }
 
+    // Attendance drafts are kept separate from the last server-confirmed snapshot.
+    // The existing save API retains its transactional revision check and all role validation.
+    const attendanceDrafts=new Map();
+    let attendanceFlight=null,attendanceTimer=null,attendanceFirstEdit=0,attendanceError='',attendanceRecovering=false,attendanceEpoch=0,attendanceOwnsBusy=false,attendanceLockedMonth='',attendanceLockedNodes=[];
+    const ATTENDANCE_ORDER=['','C','V','T','P','L'];
+    const attendanceKey=(id,day)=>id+'|'+day;
+    const attendanceConfirmed=(id,day)=>appData.attendance[day.slice(0,7)]?.[id]?.[day]||'';
+    function attendanceValue(id,day){
+      return attendanceDrafts.get(attendanceKey(id,day))?.value??attendanceConfirmed(id,day);
+    }
+    function attendanceCellClass(val){
+      return val==='C'?'bg-emerald-500 text-white':val==='V'?'bg-rose-500 text-white':val==='T'?'bg-amber-400 text-vvnBlue':val==='P'?'bg-blue-500 text-white':val==='L'?'bg-purple-500 text-white':'bg-slate-100 dark:bg-slate-700 text-slate-400';
+    }
+    const attendanceStatusLabel=val=>({C:'Có mặt',V:'Vắng',T:'Đi trễ',P:'Nghỉ có phép',L:'Lễ/Tết'})[val]||'Chưa điểm danh';
+    function attendanceHasPending(){return attendanceDrafts.size>0||!!attendanceFlight||attendanceRecovering;}
+    function attendanceBeforeUnload(e){
+      if(attendanceHasPending()){e.preventDefault();e.returnValue='';}
+    }
+    function attendanceLock(active){
+      if(active&&!attendanceOwnsBusy){
+        attendanceOwnsBusy=true;busy=true;attendanceLockedMonth=getCurrentMonth();
+        // Keep only the attendance panel interactive; other mutation/navigation flows remain locked.
+        const panel=document.getElementById('tab-attendance'),app=document.getElementById('mainApp');
+        if(panel&&app&&app.contains(panel)){
+          for(let node=panel;node&&node!==app;node=node.parentElement){
+            for(const sibling of node.parentElement?.children||[]){
+              if(sibling!==node&&!sibling.inert){sibling.inert=true;attendanceLockedNodes.push(sibling);}
+            }
+          }
+        }
+        window.addEventListener('beforeunload',attendanceBeforeUnload);
+      }else if(!active&&attendanceOwnsBusy){
+        for(const node of attendanceLockedNodes)node.inert=false;
+        attendanceLockedNodes=[];attendanceOwnsBusy=false;attendanceLockedMonth='';busy=false;
+        window.removeEventListener?.('beforeunload',attendanceBeforeUnload);
+      }
+    }
+    function clearAttendanceTimer(){
+      if(attendanceTimer!==null)clearTimeout(attendanceTimer);
+      attendanceTimer=null;attendanceFirstEdit=0;
+    }
+    function resetAttendanceQueue(){
+      attendanceEpoch++;clearAttendanceTimer();attendanceDrafts.clear();attendanceFlight=null;attendanceError='';attendanceRecovering=false;attendanceLock(false);
+    }
+    function updateAttendanceSyncUI(){
+      const pending=attendanceHasPending(),count=attendanceDrafts.size,wasLocked=attendanceOwnsBusy;
+      if(!pending)attendanceError='';
+      attendanceLock(pending);
+      const status=document.getElementById('attendanceSyncStatus'),save=document.getElementById('attendanceSyncSave'),discard=document.getElementById('attendanceSyncDiscard'),global=document.getElementById('saveState');
+      const text=attendanceError?(count+' ô chưa xác nhận lưu. '+attendanceError):attendanceRecovering?'Đang kiểm tra dữ liệu máy chủ…':attendanceFlight?'Đang lưu điểm danh · '+count+' ô chờ xác nhận':count?'Đã chọn '+count+' ô · tự động lưu…':'Đã đồng bộ điểm danh';
+      if(status){status.textContent=text;status.className='text-xs font-bold '+(attendanceError?'text-rose-600 dark:text-rose-400':pending?'text-amber-700 dark:text-amber-300':'text-emerald-700 dark:text-emerald-400');}
+      if(save){save.disabled=!count||!!attendanceFlight||attendanceRecovering;save.textContent=attendanceError?'Thử lưu lại':'Lưu ngay';}
+      if(discard){discard.disabled=!count||!!attendanceFlight||attendanceRecovering;discard.classList.toggle('hidden',!count);}
+      if(global&&(pending||wasLocked))global.textContent=attendanceError?'Điểm danh chưa lưu':pending?'Đang đồng bộ điểm danh…':'Đã đồng bộ';
+    }
     function configureExcusedAttendanceUI(){
       const label=document.getElementById('attMonthLabel');
       const info=label?.parentElement?.parentElement?.querySelector('p');
-      if(info)info.innerHTML='Chạm từng ô: <strong>C</strong> Có mặt · <strong>V</strong> Vắng · <strong>T</strong> Đi trễ · <strong class="text-blue-600">P</strong> Nghỉ có phép · <strong>L</strong> Lễ/Tết. P, L không tính vào tỷ lệ vắng. N là tạm nghỉ hoặc nghỉ học.';
+      if(info&&!info.dataset.attendanceLabels){info.dataset.attendanceLabels='1';info.innerHTML='Chạm từng ô: <strong>C</strong> Có mặt · <strong>V</strong> Vắng · <strong>T</strong> Đi trễ · <strong class="text-blue-600">P</strong> Nghỉ có phép · <strong>L</strong> Lễ/Tết. P, L không tính vào tỷ lệ vắng. N là tạm nghỉ hoặc nghỉ học.';}
+      const panel=document.getElementById('tab-attendance');
+      if(panel&&!document.getElementById('attendanceSyncStatus')){
+        const box=document.createElement('div');
+        box.className='flex flex-wrap gap-2 items-center justify-between p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800';
+        box.innerHTML='<div><p id="attendanceSyncStatus" role="status" aria-live="polite" class="text-xs font-bold text-emerald-700">Đã đồng bộ điểm danh</p><p class="text-xs text-slate-500 mt-1">Ô có viền vàng đang chờ xác nhận. Chờ lưu xong trước khi rời trang.</p></div><div class="flex gap-2"><button id="attendanceSyncSave" type="button" onclick="requestAttendanceSave()" class="px-3 py-2 rounded-lg bg-vvnBlue text-vvnYellow font-bold text-xs disabled:opacity-40" disabled>Lưu ngay</button><button id="attendanceSyncDiscard" type="button" onclick="discardAttendanceDrafts()" class="hidden px-3 py-2 rounded-lg bg-rose-50 text-rose-700 font-bold text-xs" disabled>Bỏ thay đổi chưa lưu</button></div>';
+        panel.firstElementChild?.after(box);
+        updateAttendanceSyncUI();
+      }
+    }
+    function attendanceRate(s,sessions){
+      let absent=0,total=0;
+      for(const date of sessions){const val=attendanceValue(s.id,date.key);if(['C','V','T'].includes(val))total++;if(val==='V')absent++;}
+      return total?Math.round(absent/total*100):0;
+    }
+    function attendanceCellProps(s,sess,today){
+      const val=attendanceValue(s.id,sess.key),status=statusOn(s,sess.key),off=status!=='Đang học',pending=attendanceDrafts.has(attendanceKey(s.id,sess.key));
+      return {text:val||(off?'N':'-'),label:s.name+' - '+sess.dateLabel+': '+(!val&&off?status:attendanceStatusLabel(val))+(pending?' · Chưa xác nhận lưu':''),title:sess.dayLabel+' '+sess.dateLabel+(off?' · '+status:sess.key>today?' · Chưa đến ngày học':' · '+attendanceStatusLabel(val))+(pending?' · Chưa xác nhận lưu':''),disabled:sess.key>today||off,cls:'w-8 h-8 rounded-lg font-extrabold '+attendanceCellClass(val)+(pending?' ring-2 ring-amber-400 ring-offset-1':'')};
     }
     function renderAttendanceTable() {
       configureExcusedAttendanceUI();
       populateAttendanceClubFilter();
-      const m = getCurrentMonth();
-      document.getElementById('attMonthLabel').textContent = formatMonthDisplay(m);
-      const sessions = getScheduleDatesForMonth(m, attendanceSchedule);
-      const filteredStudents = getFilteredAttendanceStudents();
-      const day=document.getElementById('attDaySelect');const prev=day.value;day.innerHTML='<option value="">Chọn buổi</option>'+sessions.filter(x=>x.key<=dateVN()).map(x=>`<option value="${x.key}">${x.dayLabel} ${x.dateLabel}</option>`).join('');day.value=sessions.some(x=>x.key===prev&&x.key<=dateVN())?prev:'';
-
-      document.getElementById('attendanceHeadRow').innerHTML =
-        `<th class="px-3 py-3 min-w-[160px] sticky left-0 bg-vvnBlue z-10">Môn sinh</th>` +
-        sessions.map(s => `<th class="px-2 py-2 text-center whitespace-nowrap leading-tight min-w-[46px]"><div class="text-vvnYellow text-[11px] font-extrabold">${s.dayLabel}</div><div class="text-[10px] font-semibold text-blue-100">${s.dateLabel}</div></th>`).join('') +
-        `<th class="px-3 py-3 text-center whitespace-nowrap">% Vắng</th>`;
-
-      document.getElementById('attendanceTableBody').innerHTML = filteredStudents.map(s => {
-        const rec = appData.attendance[m]?.[s.id] || {};
-        let absent = 0, validTotal = 0;
-        const cells = sessions.map(sess => {
-          const val = rec[sess.key] || '';
-          const off=statusOn(s,sess.key)!=='Đang học';
-          if (['C','V','T'].includes(val)) validTotal++;
-          if (val === 'V') absent++;
-          const cls = val === 'C' ? 'bg-emerald-500 text-white' : val === 'V' ? 'bg-rose-500 text-white' : val === 'T' ? 'bg-amber-400 text-vvnBlue' : val === 'P' ? 'bg-blue-500 text-white' : val === 'L' ? 'bg-purple-500 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-400';
-          return `<td class="p-1 text-center"><button type="button" onclick="cycleAttendance('${s.id}', '${sess.key}')" aria-label="${esc(s.name)} - ${sess.dateLabel}: ${val==='P'?'Nghỉ có phép':val||'Chưa điểm danh'}" ${sess.key>dateVN()||off?'disabled':''} title="${sess.dayLabel} ${sess.dateLabel}${off?' · '+esc(statusOn(s,sess.key)):val==='P'?' · Nghỉ có phép':sess.key>dateVN()?' · Chưa đến ngày học':''}" class="w-8 h-8 rounded-lg font-extrabold ${cls}">${val || (off?'N':'-')}</button></td>`;
+      const m=getCurrentMonth(),today=dateVN();
+      document.getElementById('attMonthLabel').textContent=formatMonthDisplay(m);
+      const sessions=getScheduleDatesForMonth(m,attendanceSchedule),filteredStudents=getFilteredAttendanceStudents();
+      const day=document.getElementById('attDaySelect');const prev=day.value;day.innerHTML='<option value="">Chọn buổi</option>'+sessions.filter(x=>x.key<=today).map(x=>`<option value="${x.key}">${x.dayLabel} ${x.dateLabel}</option>`).join('');day.value=sessions.some(x=>x.key===prev&&x.key<=today)?prev:'';
+      document.getElementById('attendanceHeadRow').innerHTML=
+        '<th class="px-3 py-3 min-w-[160px] sticky left-0 bg-vvnBlue z-10">Môn sinh</th>'+sessions.map(x=>`<th class="px-2 py-2 text-center whitespace-nowrap leading-tight min-w-[46px]"><div class="text-vvnYellow text-[11px] font-extrabold">${x.dayLabel}</div><div class="text-[10px] font-semibold text-blue-100">${x.dateLabel}</div></th>`).join('')+'<th class="px-3 py-3 text-center whitespace-nowrap">% Vắng</th>';
+      document.getElementById('attendanceTableBody').innerHTML=filteredStudents.map(s=>{
+        const cells=sessions.map(sess=>{
+          const x=attendanceCellProps(s,sess,today);
+          return `<td class="p-1 text-center"><button id="att-cell-${esc(s.id)}-${sess.key}" type="button" onclick="cycleAttendance('${esc(s.id)}', '${sess.key}')" aria-label="${esc(x.label)}" ${x.disabled?'disabled':''} title="${esc(x.title)}" class="${x.cls}">${esc(x.text)}</button></td>`;
         }).join('');
-        const rate = validTotal > 0 ? Math.round((absent / validTotal) * 100) : 0;
-        return `<tr class="hover:bg-blue-50/30 dark:hover:bg-slate-700/30">
-          <td class="px-3 py-2 font-bold sticky left-0 bg-white dark:bg-slate-800 z-10">${esc(s.name)}<div class="text-[10px] font-normal text-slate-500">${esc(s.clb)}</div></td>
-          ${cells}
-          <td class="px-3 py-2 text-center font-extrabold ${rate >= 50 ? 'text-rose-600' : 'text-emerald-600'}">${rate}%</td>
-        </tr>`;
-      }).join('') || `<tr><td colspan="${sessions.length + 2}" class="p-6 text-center text-slate-500">Không có môn sinh nào trong CLB đã chọn.</td></tr>`;
+        const rate=attendanceRate(s,sessions);
+        return `<tr class="hover:bg-blue-50/30 dark:hover:bg-slate-700/30"><td class="px-3 py-2 font-bold sticky left-0 bg-white dark:bg-slate-800 z-10">${esc(s.name)}<div class="text-[10px] font-normal text-slate-500">${esc(s.clb)}</div></td>${cells}<td id="att-rate-${esc(s.id)}" class="px-3 py-2 text-center font-extrabold ${rate>=50?'text-rose-600':'text-emerald-600'}">${rate}%</td></tr>`;
+      }).join('')||`<tr><td colspan="${sessions.length+2}" class="p-6 text-center text-slate-500">Không có môn sinh nào trong CLB đã chọn.</td></tr>`;
     }
-
-    async function cycleAttendance(stuId, dateKey) {
-      if(!canAttend(appData.students.find(s=>s.id===stuId),dateKey) || dateKey>dateVN() || !getScheduleDatesForMonth(getCurrentMonth(),attendanceSchedule).some(x=>x.key===dateKey))return;
-      const m = getCurrentMonth();
-      appData.attendance[m] = appData.attendance[m] || {};
-      appData.attendance[m][stuId] = appData.attendance[m][stuId] || {};
-      const order = ['', 'C', 'V', 'T', 'P', 'L'];
-      const cur = appData.attendance[m][stuId][dateKey] || '';
-      appData.attendance[m][stuId][dateKey] = order[(order.indexOf(cur) + 1) % order.length];
-      if(!await saveAppData())return;
-      renderAttendanceTable();
+    function refreshAttendanceCells(entries){
+      const m=getCurrentMonth(),today=dateVN(),sessions=getScheduleDatesForMonth(m,attendanceSchedule),byDay=new Map(sessions.map(x=>[x.key,x])),byId=new Map(appData.students.map(s=>[s.id,s])),rates=new Set();
+      for(const entry of entries){
+        const s=byId.get(entry.id),sess=byDay.get(entry.day),el=document.getElementById('att-cell-'+entry.id+'-'+entry.day);
+        if(!s||!sess||!el)continue;
+        const x=attendanceCellProps(s,sess,today);el.textContent=x.text;el.className=x.cls;el.title=x.title;el.disabled=x.disabled;el.setAttribute('aria-label',x.label);rates.add(s.id);
+      }
+      for(const id of rates){const el=document.getElementById('att-rate-'+id);if(el){const rate=attendanceRate(byId.get(id),sessions);el.textContent=rate+'%';el.className='px-3 py-2 text-center font-extrabold '+(rate>=50?'text-rose-600':'text-emerald-600');}}
     }
-
-    async function markAllAttendance(val) {
+    function stageAttendance(id,day,value){
+      const key=attendanceKey(id,day),base=attendanceConfirmed(id,day),old=attendanceDrafts.get(key);
+      // While a write is in flight, even returning to the previous confirmed value is a new intent.
+      if(value===base&&!attendanceFlight?.has(key))attendanceDrafts.delete(key);
+      else attendanceDrafts.set(key,{id,day,value,base:old?.base??base});
+    }
+    function scheduleAttendanceSave(){
+      if(!attendanceDrafts.size){clearAttendanceTimer();return;}
+      if(attendanceFlight||attendanceRecovering||attendanceError)return;
+      const now=Date.now();if(!attendanceFirstEdit)attendanceFirstEdit=now;
+      if(attendanceTimer!==null)clearTimeout(attendanceTimer);
+      const delay=Math.max(0,Math.min(650,1600-(now-attendanceFirstEdit)));
+      attendanceTimer=setTimeout(()=>{attendanceTimer=null;void flushAttendance();},delay);
+    }
+    function withAttendanceDrafts(batch){
+      const proposed=structuredClone(appData);
+      for(const {id,day,value} of batch.values()){
+        const m=day.slice(0,7);
+        if(value){proposed.attendance[m]||={};proposed.attendance[m][id]||={};proposed.attendance[m][id][day]=value;}
+        else if(proposed.attendance[m]?.[id])delete proposed.attendance[m][id][day];
+      }
+      return proposed;
+    }
+    async function flushAttendance(){
+      if(!currentSession||!attendanceDrafts.size||attendanceFlight||attendanceRecovering||attendanceError||busy&&!attendanceOwnsBusy)return;
+      clearAttendanceTimer();
+      const owner=currentSession.id,epoch=attendanceEpoch,batch=new Map(attendanceDrafts);
+      attendanceFlight=batch;updateAttendanceSyncUI();
+      try{
+        const result=await api('save',{revision,data:withAttendanceDrafts(batch)});
+        if(epoch!==attendanceEpoch||currentSession?.id!==owner)return;
+        acceptSnapshot(result);
+        // New taps made during the request remain queued. Only server-confirmed values are removed.
+        for(const [key,e] of attendanceDrafts){
+          const confirmed=attendanceConfirmed(e.id,e.day);
+          if(confirmed===e.value)attendanceDrafts.delete(key);else attendanceDrafts.set(key,{...e,base:confirmed});
+        }
+        refreshAttendanceCells([...batch.values(),...attendanceDrafts.values()]);
+      }catch(e){
+        if(epoch!==attendanceEpoch||currentSession?.id!==owner)return;
+        if(e.status===401){clearLocalSession();showToast('Phiên đăng nhập đã hết hạn. Điểm danh chưa xác nhận lưu; đăng nhập lại và kiểm tra.','error');return;}
+        attendanceError=e.status===409?'Dữ liệu đã thay đổi ở thiết bị khác. Thử lưu lại để kiểm tra xung đột.':'Không xác nhận được lượt lưu. Kiểm tra kết nối rồi thử lại.';
+        showToast('Điểm danh còn thay đổi chưa xác nhận lưu.','warning');
+      }finally{
+        if(epoch===attendanceEpoch&&currentSession?.id===owner){
+          attendanceFlight=null;updateAttendanceSyncUI();
+          if(!attendanceError&&attendanceDrafts.size)scheduleAttendanceSave();
+        }
+      }
+    }
+    async function requestAttendanceSave(){
+      if(!currentSession||!attendanceDrafts.size||attendanceFlight||attendanceRecovering)return;
+      if(!attendanceError){await flushAttendance();return;}
+      const owner=currentSession.id,epoch=attendanceEpoch;
+      attendanceRecovering=true;updateAttendanceSyncUI();
+      let conflicts=0;
+      try{
+        const result=await api('me');
+        if(epoch!==attendanceEpoch||currentSession?.id!==owner)return;
+        acceptSnapshot(result);
+        const students=new Map(appData.students.map(s=>[s.id,s]));
+        for(const [key,e] of attendanceDrafts){
+          const current=attendanceConfirmed(e.id,e.day),student=students.get(e.id);
+          if(!student||!canAttend(student,e.day)||e.day>dateVN()||current!==e.base&&current!==e.value){conflicts++;continue;}
+          if(current===e.value)attendanceDrafts.delete(key);
+          else attendanceDrafts.set(key,{...e,base:current});
+        }
+        attendanceError=conflicts?conflicts+' ô xung đột hoặc không còn quyền sửa. Không tự ghi đè; hãy bỏ thay đổi chưa lưu và đối chiếu lại.':'';
+        renderAttendanceTable();
+      }catch(e){
+        if(epoch!==attendanceEpoch||currentSession?.id!==owner)return;
+        if(e.status===401){clearLocalSession();showToast('Phiên đăng nhập đã hết hạn. Hãy kiểm tra lại điểm danh sau khi đăng nhập.','error');return;}
+        attendanceError='Không tải được dữ liệu mới nhất. Kiểm tra kết nối rồi thử lại.';
+      }finally{
+        if(epoch===attendanceEpoch&&currentSession?.id===owner){attendanceRecovering=false;updateAttendanceSyncUI();}
+      }
+      if(epoch===attendanceEpoch&&currentSession?.id===owner&&!attendanceError&&attendanceDrafts.size)await flushAttendance();
+    }
+    async function discardAttendanceDrafts(){
+      if(!attendanceDrafts.size||attendanceFlight||attendanceRecovering||!currentSession)return;
+      if(!confirm('Bỏ '+attendanceDrafts.size+' ô chưa xác nhận lưu và tải lại dữ liệu từ máy chủ? Các ô đã lưu không bị xóa.'))return;
+      const owner=currentSession.id,epoch=attendanceEpoch;clearAttendanceTimer();attendanceRecovering=true;updateAttendanceSyncUI();
+      try{
+        const result=await api('me');if(epoch!==attendanceEpoch||currentSession?.id!==owner)return;
+        attendanceDrafts.clear();attendanceError='';acceptSnapshot(result);renderAttendanceTable();showToast('Đã tải lại điểm danh trên máy chủ.');
+      }catch(e){
+        if(epoch!==attendanceEpoch||currentSession?.id!==owner)return;
+        if(e.status===401){clearLocalSession();return;}
+        attendanceError='Chưa tải được dữ liệu máy chủ; các ô đang chờ vẫn được giữ.';
+      }finally{
+        if(epoch===attendanceEpoch&&currentSession?.id===owner){attendanceRecovering=false;updateAttendanceSyncUI();}
+      }
+    }
+    function cycleAttendance(stuId,dateKey){
+      if(busy&&!attendanceOwnsBusy||attendanceRecovering)return;
+      if(!canAttend(appData.students.find(s=>s.id===stuId),dateKey)||dateKey>dateVN()||!getScheduleDatesForMonth(getCurrentMonth(),attendanceSchedule).some(x=>x.key===dateKey))return;
+      const cur=attendanceValue(stuId,dateKey);
+      stageAttendance(stuId,dateKey,ATTENDANCE_ORDER[(ATTENDANCE_ORDER.indexOf(cur)+1)%ATTENDANCE_ORDER.length]);
+      refreshAttendanceCells([{id:stuId,day:dateKey}]);
+      updateAttendanceSyncUI();scheduleAttendanceSave();
+    }
+    function markAllAttendance(val){
+      if(busy&&!attendanceOwnsBusy||attendanceRecovering||!['C','L'].includes(val))return;
       const m=getCurrentMonth(),date=document.getElementById('attDaySelect').value,students=getFilteredAttendanceStudents().filter(s=>canAttend(s,date));
       if(!date||date>dateVN()||!students.length||!getScheduleDatesForMonth(m,attendanceSchedule).some(x=>x.key===date))return showToast('Chọn một buổi đã đến hạn và CLB phù hợp.','warning');
       if(!confirm('Đánh dấu '+val+' cho '+students.length+' môn sinh trong buổi '+date+'?'))return;
-      appData.attendance[m] ||= {};
-      students.forEach(s=>{appData.attendance[m][s.id] ||= {};appData.attendance[m][s.id][date]=val;});
-      if(!await saveAppData())return;renderAttendanceTable();showToast('Đã cập nhật buổi '+date);
+      for(const s of students)stageAttendance(s.id,date,val);
+      refreshAttendanceCells(students.map(s=>({id:s.id,day:date})));
+      updateAttendanceSyncUI();scheduleAttendanceSave();
     }
 
     // ==========================================
@@ -1972,6 +2130,7 @@ const THEME_KEY='vvn_theme_v6';
     // ==========================================
     function exportAttendanceCSV(){
       if(!allowed('admin')&&!allowed('coach'))return;
+      if(attendanceHasPending())return showToast('Hãy lưu xong điểm danh trước khi xuất Excel.','warning');
       const m=getCurrentMonth(),days=getScheduleDatesForMonth(m,attendanceSchedule);
       const rows=getFilteredAttendanceStudents().map(st=>{const rec=appData.attendance[m]?.[st.id]||{};return [st.studentCode,st.name,st.clb,...days.map(x=>rec[x.key]||(statusOn(st,x.key)!=='Đang học'?'Nghỉ':'')),days.filter(x=>rec[x.key]==='P').length,getStudentAbsenceRate(st.id,m)];});
       downloadExcelTable('diem-danh-'+m+'.xlsx',[['Mã số','Họ tên','Đơn vị',...days.map(x=>x.dateLabel+'/'+m.slice(0,4)),'Số buổi nghỉ có phép','Tỷ lệ vắng (%)'],...rows],{sheetName:'Điểm danh',widths:[15,30,35,...days.map(()=>14),23,17],textCols:[0],centerCols:days.map((_,i)=>i+3),percentCols:[days.length+4],freezeCols:3});
@@ -2633,10 +2792,17 @@ const THEME_KEY='vvn_theme_v6';
       configureClubLogoUI();
       configureExcusedAttendanceUI();
       configureStudentSelectionUI();
-      configureTheoryUI();
       document.getElementById('globalMonthPicker').value=currentMonthVN();
       document.getElementById('stuDob').max=dateVN();document.getElementById('stuBeltDate').max=dateVN();
       renderLogos();switchLoginTab(readRememberedLogin()?.role||'admin');
+      // A failure in optional theory controls must never block authentication.
+      try{configureTheoryUI();}
+      catch(e){
+        console.error('Vovinam: không thể khởi tạo giao diện lý thuyết.',e);
+        for(const id of ['tab-theory','theoryUploadDialog','theoryEditDialog'])document.getElementById(id)?.remove();
+        document.querySelector('.nav-tab-btn[data-tab="theory"]')?.remove();
+        showToast('Chưa thể mở mục Lý thuyết. Các chức năng đăng nhập vẫn hoạt động.','warning');
+      }
       try{
         const result=await api('me');showSession(result);
       }catch(e){

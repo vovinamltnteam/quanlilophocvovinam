@@ -121,7 +121,7 @@ export async function handle(req){
     const actor=await lookup(req,pool);
     if(action==='password'){
       await throttle('password:'+actor.id,8);
-      if(!passwordOK(b.newPassword))fail(400,'Mật khẩu mới phải có ít nhất 12 ký tự.');
+      if(!passwordOK(b.newPassword))fail(400,'Mật khẩu mới phải có ít nhất 8 ký tự.');
       if(!await verifyPassword(b.oldPassword,actor.password_hash))fail(400,'Mật khẩu hiện tại không đúng.');
       const hash=await hashPassword(b.newPassword);
       const result=await transaction(async c=>{

@@ -1,5 +1,29 @@
 const THEME_KEY='vvn_theme_v6';
-    const DEFAULT_DATA={logo:'',logoScale:100,bankInfo:{bankName:'',accountNo:'',accountHolder:'',qrImage:'',qrScale:100,qrFit:'contain',showQr:false},adminAccounts:[],coachAccounts:[],studentAccounts:[],students:[],attendance:{},tuition:{},ledger:[]};
+    const REMEMBER_LOGIN_KEY='vvn_saved_username_v6';
+    let portalChildId='',loginInFlight=false,parentEditingPhone='',candidatePhone='',logoReadVersion=0;
+    function normalizeMobile(value){
+      if(typeof value!=='string'||value.length>40)return '';
+      let s=value.trim().replace(/[\s.()-]/g,'');
+      if(/^(?:\+?84)[35789]\d{8}$/.test(s))s='0'+s.replace(/^\+?84/,'');
+      else if(/^[35789]\d{8}$/.test(s))s='0'+s;
+      return /^0[35789]\d{8}$/.test(s)?s:'';
+    }
+    function isFamilyPortal(){return ['student','parent'].includes(currentSession?.role);}
+    function getPortalStudent(){
+      if(currentSession?.role==='student')return appData.students.find(x=>x.id===currentSession.studentId);
+      if(currentSession?.role==='parent'){
+        const st=appData.students.find(x=>x.id===portalChildId)||appData.students[0];
+        portalChildId=st?.id||'';return st;
+      }
+      return undefined;
+    }
+    function readRememberedLogin(){
+      try{const x=JSON.parse(localStorage.getItem(REMEMBER_LOGIN_KEY)||'null');return x&&['admin','coach','student','parent'].includes(x.role)&&typeof x.username==='string'&&x.username.length<=150?x:null;}catch{return null;}
+    }
+    function rememberLogin(role,username,enabled){
+      try{if(enabled)localStorage.setItem(REMEMBER_LOGIN_KEY,JSON.stringify({role,username}));else localStorage.removeItem(REMEMBER_LOGIN_KEY);}catch{}
+    }
+    const DEFAULT_DATA={logo:'',logoScale:100,bankInfo:{bankName:'',accountNo:'',accountHolder:'',qrImage:'',qrScale:100,qrFit:'contain',showQr:false},adminAccounts:[],coachAccounts:[],studentAccounts:[],parentAccounts:[],students:[],attendance:{},tuition:{},ledger:[]};
     let revision=0, lastConfirmed=structuredClone(DEFAULT_DATA), busy=false;
     let appData=structuredClone(DEFAULT_DATA),currentSession=null,loginMode='admin',studentViewMode='table',attendanceSchedule='246',tuitionPillFilter='all',beltChartInstance=null,clbChartInstance=null,currentReceiptCtx=null;
     const selectedStudentIds=new Set();
@@ -15,12 +39,27 @@ const THEME_KEY='vvn_theme_v6';
     function money(value, fallback=0) { const n=Number(value); return value!=='' && value!=null && Number.isFinite(n) && n>=0 ? Math.round(n) : fallback; }
     function allowed(role) { return currentSession?.role===role; }
     function guard(role) { if (!allowed(role)) { showToast('Bạn không có quyền thực hiện thao tác này.', 'error'); return false; } return true; }
-    function canAttend(st) { return st && st.status!=='Nghỉ học' && (allowed('admin') || (allowed('coach') && currentSession.clubs?.includes(st.clb))); }
+    function statusOn(st,day=dateVN()){
+      let status=st?.status;for(const e of st?.statusHistory||[]){if(e.date>day)break;status=e.status;}return status;
+    }
+    function activeInMonth(st,m){
+      const [y,mo]=m.split('-').map(Number),n=new Date(Date.UTC(y,mo,0)).getUTCDate();
+      for(let i=1;i<=n;i++)if(statusOn(st,m+'-'+String(i).padStart(2,'0'))==='Đang học')return true;
+      return false;
+    }
+    function attendanceClubAllowed(st){return !!st&&(allowed('admin')||(allowed('coach')&&currentSession.clubs?.includes(st.clb)));}
+    function canAttend(st,day=dateVN()){return attendanceClubAllowed(st)&&statusOn(st,day)==='Đang học';}
+    function attendanceMonthStudent(st,m){return attendanceClubAllowed(st)&&(activeInMonth(st,m)||!!Object.keys(appData.attendance[m]?.[st.id]||{}).length);}
+    function statusColor(st){const status=statusOn(st);return status==='Đang học'?'bg-emerald-100 text-emerald-700':status==='Tạm nghỉ'?'bg-amber-100 text-amber-800':'bg-rose-100 text-rose-700';}
+    function statusNote(st){
+      const event=(st.statusHistory||[]).find(e=>e.date>dateVN());
+      return event?'<span class="block text-[10px] text-slate-500 mt-1">'+esc(event.status)+' từ '+esc(event.date.split('-').reverse().join('/'))+'</span>':'';
+    }
     function feeInfo(st,m) {
       const rec=appData.tuition[m]?.[st.id] || {};
       const baseFee=money(rec.baseFee, money(st.baseFee,300000)), discount=Math.min(baseFee,money(rec.discount,money(st.discount)));
       const absRate=getStudentAbsenceRate(st.id,m);
-      const isExempt=!rec.paid && (st.status==='Nghỉ học'||absRate>=80||baseFee-discount===0);
+      const isExempt=!rec.paid && (!activeInMonth(st,m)||absRate>=80||baseFee-discount===0);
       return {rec,baseFee,discount,absRate,isExempt,mustPay:isExempt?0:money(rec.paid?rec.amount:null,baseFee-discount)};
     }
     function csvCell(v) { let x=String(v??''); if (/^\s*[=+@-]/.test(x)||/^[\t\r\n]/.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; }
@@ -132,7 +171,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     function refreshVisible(){
       if(!currentSession)return;
-      if(currentSession.role==='student'){renderStudentPortalCard();return;}
+      if(isFamilyPortal()){renderStudentPortalCard();return;}
       const active=document.querySelector('.nav-tab-btn[aria-current="page"]')?.dataset.tab|| (currentSession.role==='coach'?'attendance':'dashboard');switchMainTab(active);
     }
     async function refreshData(){
@@ -146,15 +185,17 @@ const THEME_KEY='vvn_theme_v6';
     }
     function showSession(result){acceptSnapshot(result);renderLogos();if(currentSession.mustChange)lockPasswordScreen();else enterApp();}
     function clearLocalSession(){
-      currentSession=null;appData=emptyData();lastConfirmed=emptyData();revision=0;
+      document.getElementById('leaveDialog')?.close();
+      logoReadVersion++;currentSession=null;appData=emptyData();lastConfirmed=emptyData();revision=0;portalChildId='';parentEditingPhone='';candidatePhone='';
       selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();
       currentReceiptCtx=null;
-      ['studentsTableBody','studentsGridWrap','attendanceTableBody','attendanceHeadRow','tuitionTableBody','ledgerTableBody','kpiCards','dashboardClubs','tuitionKpiCards','clbProgressWrap','gearProfitCards','studentPortalCard','receiptContent','coachListWrap','adminListWrap'].forEach(id=>{const el=document.getElementById(id);if(el)el.replaceChildren();});
+      ['studentsTableBody','studentsGridWrap','attendanceTableBody','attendanceHeadRow','tuitionTableBody','ledgerTableBody','kpiCards','dashboardClubs','tuitionKpiCards','clbProgressWrap','gearProfitCards','studentPortalCard','receiptContent','coachListWrap','adminListWrap','parentListWrap','parentCandidates','parentChildPicker'].forEach(id=>{const el=document.getElementById(id);if(el)el.replaceChildren();});
       document.querySelectorAll('#studentModal input,#tab-settings input:not([type=file]),#tab-tuition input[type=text]').forEach(el=>{if(['text','password','email','tel','date','hidden'].includes(el.type))el.value='';});
+      resetParentForm();
       if(beltChartInstance){beltChartInstance.destroy();beltChartInstance=null;}if(clbChartInstance){clbChartInstance.destroy();clbChartInstance=null;}
       renderLogos();
       ['mainApp','studentModal','receiptModal','studentPwdModal','staffResetModal'].forEach(id=>document.getElementById(id).classList.add('hidden'));
-      document.getElementById('loginScreen').classList.remove('hidden');['loginPassInput','stuPasswordInput','adminPassInput','coachPassInput','staffResetPwd','oldStuPwd','newStuPwd','confirmStuPwd'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+      document.getElementById('loginScreen').classList.remove('hidden');switchLoginTab(readRememberedLogin()?.role||loginMode);['loginPassInput','stuPasswordInput','adminPassInput','coachPassInput','staffResetPwd','oldStuPwd','newStuPwd','confirmStuPwd'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
     }
 
     async function saveAppData() {
@@ -261,20 +302,53 @@ const THEME_KEY='vvn_theme_v6';
         const el = document.getElementById(id);
         if (el) el.innerHTML = html;
       });
+      const remove=document.getElementById('removeClubLogoBtn');if(remove){remove.disabled=!appData.logo;remove.style.opacity=appData.logo?'1':'0.45';}
+    
     }
 
     // ==========================================
     // AUTHENTICATION & NAVIGATION
     // ==========================================
+    function configureLoginFamilyUI(){
+      const studentTab=document.getElementById('loginTabStudent'),group=studentTab?.parentElement;
+      if(group&&!document.getElementById('loginTabParent')){
+        group.classList.remove('grid-cols-3');group.classList.add('grid-cols-2','sm:grid-cols-4');
+        const parent=document.createElement('button');parent.type='button';parent.id='loginTabParent';parent.textContent='Phụ huynh';parent.onclick=()=>switchLoginTab('parent');group.append(parent);
+        studentTab.textContent='Môn sinh';
+        const coach=document.getElementById('loginTabCoach');if(coach){coach.textContent='HLV';coach.title='Huấn luyện viên';}
+      }
+      const password=document.getElementById('loginPassInput');
+      if(password&&!document.getElementById('loginShowPass')){
+        const toggles=document.createElement('div');toggles.className='flex flex-wrap justify-between gap-2 text-xs text-slate-600 dark:text-slate-300';
+        toggles.innerHTML='<label class="flex items-center gap-1.5"><input type="checkbox" id="loginShowPass" class="w-4 h-4"> Hiện mật khẩu</label><label class="flex items-center gap-1.5"><input type="checkbox" id="loginRememberUser" class="w-4 h-4"> Ghi nhớ tài khoản</label>';
+        password.parentElement.after(toggles);
+        const show=document.getElementById('loginShowPass'),remember=document.getElementById('loginRememberUser');
+        show.onchange=()=>{password.type=show.checked?'text':'password';};
+        remember.onchange=()=>{if(!remember.checked)rememberLogin('','',false);};
+      }
+      const portal=document.getElementById('studentPortalSection');
+      if(portal&&!document.getElementById('parentChildSelector')){
+        const selector=document.createElement('div');selector.id='parentChildSelector';selector.className='hidden bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 mb-4';
+        selector.innerHTML='<label for="parentChildPicker" class="block text-sm font-bold mb-2">Chọn môn sinh cần theo dõi</label><select id="parentChildPicker" class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"></select>';
+        portal.prepend(selector);
+        document.getElementById('parentChildPicker').onchange=e=>{portalChildId=e.target.value;renderStudentPortalCard();};
+      }
+      for(const [id,ac] of [['oldStuPwd','current-password'],['newStuPwd','new-password'],['confirmStuPwd','new-password']]){
+        const el=document.getElementById(id);if(el)el.autocomplete=ac;
+      }
+      configureParentSettingsUI();
+    }
     function switchLoginTab(mode) {
+      if(loginInFlight||!['admin','coach','student','parent'].includes(mode))return;
       loginMode = mode;
       const tabs = {
         admin: document.getElementById('loginTabAdmin'),
         coach: document.getElementById('loginTabCoach'),
-        student: document.getElementById('loginTabStudent')
+        student: document.getElementById('loginTabStudent'), parent:document.getElementById('loginTabParent')
       };
       Object.entries(tabs).forEach(([k, el]) => {
         if (!el) return;
+        el.setAttribute('aria-pressed',String(k===mode));
         el.className = k === mode
           ? 'py-2 rounded-lg text-xs font-bold bg-vvnBlueLight text-white shadow'
           : 'py-2 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-200';
@@ -285,20 +359,29 @@ const THEME_KEY='vvn_theme_v6';
       const hintBox = document.getElementById('loginHintBox');
       document.getElementById('loginError')?.classList.add('hidden');
 
-      userLabel.textContent=mode==='student'?'Mã môn sinh':mode==='coach'?'Email / tài khoản HLV':'Tài khoản quản trị';
-      userInput.placeholder=mode==='student'?'Nhập mã môn sinh':mode==='coach'?'Nhập email / tài khoản':'Nhập tài khoản';
+      userLabel.textContent=mode==='parent'?'Số điện thoại phụ huynh':mode==='student'?'Mã môn sinh hoặc SĐT cá nhân':mode==='coach'?'Email / tài khoản HLV':'Tài khoản quản trị';
+      userInput.placeholder=mode==='parent'?'Nhập số điện thoại':mode==='student'?'Nhập mã hoặc SĐT cá nhân':mode==='coach'?'Nhập email / tài khoản':'Nhập tài khoản';
+      userInput.inputMode=mode==='parent'?'tel':'text';
+      const remembered=readRememberedLogin();
+      userInput.value=remembered?.role===mode?remembered.username:'';
+      const remember=document.getElementById('loginRememberUser'),show=document.getElementById('loginShowPass'),pw=document.getElementById('loginPassInput');
+      if(remember)remember.checked=remembered?.role===mode;
+      if(show)show.checked=false;
+      if(pw){pw.type='password';pw.value='';}
       passLabel.textContent='Mật khẩu';
-      hintBox.textContent='Đăng nhập bằng tài khoản do quản trị viên cấp. Dữ liệu được lưu trên máy chủ.';
+      hintBox.textContent=mode==='parent'?'Dùng số điện thoại phụ huynh đã được Admin cấp tài khoản. Quên mật khẩu: liên hệ quản trị viên.':mode==='student'?'Dùng mã môn sinh hoặc SĐT cá nhân không trùng. Quên mật khẩu: liên hệ quản trị viên.':'Đăng nhập bằng tài khoản do quản trị viên cấp. Dữ liệu được lưu trên máy chủ.';
     }
 
     async function handleLogin(e) {
-      e.preventDefault();const btn=e.currentTarget.querySelector('[type=submit]');btn.disabled=true;
+      e.preventDefault();if(loginInFlight)return;loginInFlight=true;const btn=e.currentTarget.querySelector('[type=submit]');btn.disabled=true;
       try{
-        const username=document.getElementById('loginUserInput').value.trim(),password=document.getElementById('loginPassInput').value;
-        showSession(await api('login',{username,password,role:loginMode}));
+        const username=document.getElementById('loginUserInput').value.trim(),password=document.getElementById('loginPassInput').value,role=loginMode,remember=!!document.getElementById('loginRememberUser')?.checked;
+        const result=await api('login',{username,password,role});
+        rememberLogin(role,username,remember);
+        portalChildId='';showSession(result);
         document.getElementById('loginPassInput').value='';
       }catch(err){const el=document.getElementById('loginError');el.textContent=err.message;el.classList.remove('hidden');}
-      finally{btn.disabled=false;}
+      finally{btn.disabled=false;loginInFlight=false;}
     }
 
     function enterApp() {
@@ -306,14 +389,15 @@ const THEME_KEY='vvn_theme_v6';
       document.getElementById('loginScreen')?.classList.add('hidden');
       document.getElementById('mainApp')?.classList.remove('hidden');
       document.getElementById('headerUserName').textContent = currentSession.name || '';
-      const roleLabels = { admin: 'Admin', coach: 'HLV', student: 'Môn sinh' };
+      const roleLabels = { admin: 'Admin', coach: 'HLV', student: 'Môn sinh',parent:'Phụ huynh' };
       document.getElementById('headerRoleBadge').textContent = roleLabels[currentSession.role] || '';
 
       const nav = document.getElementById('mainNav');
       const portal = document.getElementById('studentPortalSection');
-      document.getElementById('mainApp').dataset.role=currentSession.role;
-      if (currentSession.role === 'student') {
-        document.getElementById('pageTitle').textContent='Hồ sơ môn sinh';
+      // Reuse existing responsive read-only portal styling; authorization always uses currentSession.role.
+      document.getElementById('mainApp').dataset.role=isFamilyPortal()?'student':currentSession.role;
+      if (isFamilyPortal()) {
+        document.getElementById('pageTitle').textContent=allowed('parent')?'Theo dõi môn sinh':'Hồ sơ môn sinh';
         nav?.classList.add('hidden');
         document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
         portal?.classList.remove('hidden');
@@ -341,7 +425,7 @@ const THEME_KEY='vvn_theme_v6';
 
     function switchMainTab(tabId) {
       if(tabId!=='students'){selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();}
-      if (!currentSession || currentSession.role==='student' || (currentSession.role==='coach' && tabId!=='attendance')) return;
+      if (!currentSession || isFamilyPortal() || (currentSession.role==='coach' && tabId!=='attendance')) return;
       document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
       document.getElementById(`tab-${tabId}`)?.classList.remove('hidden');
       document.querySelectorAll('.nav-tab-btn').forEach(btn => {
@@ -361,7 +445,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     function onGlobalMonthChange() {
-      if (currentSession?.role === 'student') {
+      if (isFamilyPortal()) {
         renderStudentPortalCard();
         return;
       }
@@ -376,8 +460,14 @@ const THEME_KEY='vvn_theme_v6';
     // ==========================================
     function renderStudentPortalCard() {
       const card = document.getElementById('studentPortalCard');
-      const s = (appData.students || []).find(x => x.id === currentSession?.studentId);
-      if (!card || !s) return;
+      if(!card||!isFamilyPortal())return;
+      const s=getPortalStudent(),selector=document.getElementById('parentChildSelector'),picker=document.getElementById('parentChildPicker');
+      if(selector)selector.classList.toggle('hidden',!allowed('parent')||!appData.students.length);
+      if(picker&&allowed('parent')){
+        picker.innerHTML=appData.students.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.studentCode)+'</option>').join('');
+        picker.value=portalChildId;
+      }
+      if(!s){card.innerHTML='<div class="p-6 text-center text-slate-500">Chưa có môn sinh được liên kết. Vui lòng liên hệ Admin.</div>';return;}
       const m = getCurrentMonth();
       const mDisp = formatMonthDisplay(m);
       const f=feeInfo(s,m);const tInfo={...f.rec,amount:f.mustPay,exempt:f.isExempt};
@@ -385,13 +475,14 @@ const THEME_KEY='vvn_theme_v6';
       const b = appData.bankInfo || {};
       const transferNote = `${esc(s.studentCode)} HP ${mDisp}`;
       const showQr = b.showQr !== false && !!safeImage(b.qrImage) && !tInfo.paid && !tInfo.exempt;
-      const stats={C:0,V:0,T:0,L:0}; Object.entries(appData.attendance[m]?.[s.id]||{}).forEach(([day,val])=>{if(day<=dateVN()&&Object.hasOwn(stats,val))stats[val]++;});
+      const stats={C:0,V:0,T:0,P:0,L:0}; Object.entries(appData.attendance[m]?.[s.id]||{}).forEach(([day,val])=>{if(day<=dateVN()&&Object.hasOwn(stats,val))stats[val]++;});
 
       card.innerHTML = `
         <div class="bg-vvnBlue text-white p-5 flex items-center justify-between gap-3">
           <div>
             <h2 class="text-lg font-extrabold text-vvnYellow">${esc(s.name)}</h2>
             <p class="text-xs text-blue-200">${esc(s.studentCode || '')} • ${esc(s.clb)} • ${esc(s.belt)}</p>
+            <p class="text-xs text-blue-100 mt-1">${esc(statusOn(s))}${(s.statusHistory||[]).find(e=>e.date>dateVN())?' · '+esc((s.statusHistory||[]).find(e=>e.date>dateVN()).status)+' từ '+esc((s.statusHistory||[]).find(e=>e.date>dateVN()).date.split('-').reverse().join('/')):''}</p>
           </div>
           <button type="button" onclick="openChangeStudentPwdModal()" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap">Đổi mật khẩu</button>
         </div>
@@ -401,7 +492,7 @@ const THEME_KEY='vvn_theme_v6';
             <div class="text-xl font-extrabold mt-1 ${tInfo.paid ? 'text-emerald-700' : 'text-rose-700'}">${tInfo.exempt ? 'MIỄN THU' : tInfo.paid ? 'ĐÃ ĐÓNG HỌC PHÍ' : 'CHƯA ĐÓNG HỌC PHÍ'}</div>
             <div class="text-sm font-bold text-slate-700 mt-1">Số tiền: ${formatVND(fee)}</div>
           </div>
-          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700"><h3 class="font-bold mb-3">Điểm danh tháng ${mDisp}</h3><div class="grid grid-cols-3 gap-2 text-center"><div class="bg-emerald-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-emerald-600">${stats.C}</strong><p class="text-xs">Có mặt</p></div><div class="bg-rose-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-rose-600">${stats.V}</strong><p class="text-xs">Vắng</p></div><div class="bg-amber-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-amber-600">${stats.T}</strong><p class="text-xs">Đi trễ</p></div></div></div>
+          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700"><h3 class="font-bold mb-3">Điểm danh tháng ${mDisp}</h3><div class="grid grid-cols-2 gap-2 text-center"><div class="bg-emerald-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-emerald-600">${stats.C}</strong><p class="text-xs">Có mặt</p></div><div class="bg-rose-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-rose-600">${stats.V}</strong><p class="text-xs">Vắng</p></div><div class="bg-amber-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-amber-600">${stats.T}</strong><p class="text-xs">Đi trễ</p></div><div class="bg-blue-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-blue-600">${stats.P}</strong><p class="text-xs">Nghỉ có phép</p></div></div></div>
           ${!b.accountNo ? '<p class="text-sm text-slate-500">Thông tin thanh toán chưa được cấu hình. Liên hệ quản trị viên để được hướng dẫn thanh toán.</p>' : `<div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 space-y-2.5 text-sm">
             <div class="flex justify-between"><span class="text-slate-500">Ngân hàng</span><strong>${esc(b.bankName || '---')}</strong></div>
             <div class="flex items-center justify-between gap-2">
@@ -445,7 +536,7 @@ const THEME_KEY='vvn_theme_v6';
     // ==========================================
     function renderDashboard() {
       const m = getCurrentMonth();
-      const active = appData.students.filter(s => s.status !== 'Nghỉ học');
+      const active = appData.students.filter(s => activeInMonth(s,m));
       let paidCount = 0, paidAmt = 0, dueAmt = 0;
       const beltMap=Object.create(null), clbMap=Object.create(null);
       active.forEach(s=>beltMap[s.belt]=(beltMap[s.belt]||0)+1);
@@ -529,7 +620,7 @@ const THEME_KEY='vvn_theme_v6';
 
 
     function historyProtectedStudents(){
-      const protectedIds=new Set();
+      const protectedIds=new Set(appData.students.filter(s=>s.statusHistory?.length).map(s=>s.id));
       for(const rows of Object.values(appData.attendance||{}))
         for(const [id,days] of Object.entries(rows||{}))
           if(Object.values(days||{}).some(Boolean))protectedIds.add(id);
@@ -604,10 +695,10 @@ const THEME_KEY='vvn_theme_v6';
       const protectedIds=historyProtectedStudents();
       const eligible=selected.filter(s=>!protectedIds.has(s.id));
       const skipped=selected.length-eligible.length;
-      if(!eligible.length)return showToast('Các môn sinh được chọn đều có lịch sử điểm danh hoặc học phí. Hãy chuyển sang Nghỉ học.','warning');
+      if(!eligible.length)return showToast('Các môn sinh được chọn đều có lịch sử trạng thái, điểm danh hoặc học phí. Hãy chuyển sang Nghỉ học.','warning');
       const names=eligible.slice(0,5).map(s=>s.name+' ('+s.studentCode+')').join('\n');
       const more=eligible.length>5?'\n… và '+(eligible.length-5)+' môn sinh khác.':'';
-      const note=skipped?'\n\nGiữ lại '+skipped+' môn sinh đã có lịch sử điểm danh hoặc học phí.':'';
+      const note=skipped?'\n\nGiữ lại '+skipped+' môn sinh đã có lịch sử trạng thái, điểm danh hoặc học phí.':'';
       if(!confirm('XÓA VĨNH VIỄN '+eligible.length+' môn sinh?\n\n'+names+more+note+'\n\nTài khoản liên quan sẽ bị khóa. Không thể hoàn tác trực tiếp.'))return;
       setBusy(true);
       updateStudentSelectionUI();
@@ -644,7 +735,7 @@ const THEME_KEY='vvn_theme_v6';
       const list = appData.students.filter(s => {
         if (beltFilter !== 'all' && (s.belt || '').trim() !== beltFilter) return false;
         if (clbFilter !== 'all' && (s.clb || '').trim() !== clbFilter) return false;
-        if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+        if (statusFilter !== 'all' && statusOn(s) !== statusFilter) return false;
         if (!q) return true;
         return normalizeVN(`${esc(s.name)} ${esc(s.studentCode)} ${esc(s.phone)} ${esc(s.personalPhone || '')} ${esc(s.cccd || '')} ${esc(s.address || '')} ${esc(s.clb)} ${esc(s.belt)}`).includes(q);
       });
@@ -680,14 +771,14 @@ const THEME_KEY='vvn_theme_v6';
             <div class="text-[10px] font-bold ${Number(s.discount || 0) > 0 ? 'text-emerald-600' : 'text-amber-600'}">${discountText}</div>
           </td>
           <td class="px-4 py-3.5 text-center">
-            <span class="inline-block px-3 py-1 rounded-full text-[11px] font-bold ${s.status === 'Nghỉ học' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">${esc(s.status)}</span>
+            <span class="inline-block px-3 py-1 rounded-full text-[11px] font-bold ${statusColor(s)}">${esc(statusOn(s))}</span>${statusNote(s)}
           </td>
           <td class="px-4 py-3.5 text-center whitespace-nowrap">
             <div class="inline-flex items-center gap-1.5">
               <button type="button" onclick="openStudentModal('${s.id}')" title="Chỉnh sửa" class="p-2 rounded-lg bg-slate-100 hover:bg-blue-100 dark:bg-slate-700 dark:hover:bg-blue-900/40 text-slate-600 dark:text-slate-200 hover:text-vvnBlue transition">
                 <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
               </button>
-              <button type="button" onclick="deleteStudent('${s.id}')" title="Chuyển nghỉ học" class="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/30 text-rose-600 transition">
+              <button type="button" onclick="deleteStudent('${s.id}')" title="Tạm nghỉ / Học lại / Nghỉ học" class="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/30 text-rose-600 transition">
                 <i data-lucide="user-minus" class="w-3.5 h-3.5"></i>
               </button>
               ${allowed('admin') ? `<button type="button" onclick="permanentlyDeleteStudent('${s.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 dark:hover:bg-red-900/70 text-red-700 dark:text-red-300 transition">
@@ -699,7 +790,7 @@ const THEME_KEY='vvn_theme_v6';
       }).join('') || `<tr><td colspan="${allowed('admin')?8:7}" class="p-8 text-center text-slate-500">Không tìm thấy môn sinh nào phù hợp.</td></tr>`;
 
       document.getElementById('studentCount').textContent= list.length+' / '+appData.students.length+' môn sinh';
-      document.getElementById('studentsGridWrap').innerHTML=list.map(st=>`<article data-student-selection-row="${esc(st.id)}" class="bg-white dark:bg-slate-800 p-5 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3"><div class="flex items-center gap-3">${studentSelectionCheckbox(st)}<span class="avatar">${esc(st.name.slice(0,1))}</span><div><strong>${esc(st.name)}</strong><p class="text-xs text-slate-500">${esc(st.studentCode)} · ${esc(st.belt)}</p></div></div><p class="text-sm">${esc(st.clb)} • ${formatVND(st.baseFee)}</p><div class="flex justify-between items-center"><span class="text-sm text-slate-500">${esc(st.status)}</span><div class="flex items-center gap-2"><button class="px-3 py-2 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold" onclick="openStudentModal('${st.id}')">Chỉnh sửa</button>${allowed('admin')?`<button type="button" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 text-red-700 dark:text-red-300" onclick="permanentlyDeleteStudent('${st.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`:''}</div></div></article>`).join('');
+      document.getElementById('studentsGridWrap').innerHTML=list.map(st=>`<article data-student-selection-row="${esc(st.id)}" class="bg-white dark:bg-slate-800 p-5 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3"><div class="flex items-center gap-3">${studentSelectionCheckbox(st)}<span class="avatar">${esc(st.name.slice(0,1))}</span><div><strong>${esc(st.name)}</strong><p class="text-xs text-slate-500">${esc(st.studentCode)} · ${esc(st.belt)}</p></div></div><p class="text-sm">${esc(st.clb)} • ${formatVND(st.baseFee)}</p><div class="flex justify-between items-center"><span class="text-sm text-slate-500">${esc(statusOn(st))}${statusNote(st)}</span><div class="flex items-center gap-2"><button class="px-3 py-2 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold" onclick="openStudentModal('${st.id}')">Chỉnh sửa</button><button type="button" class="p-2 rounded-lg bg-rose-50 text-rose-600" onclick="deleteStudent('${st.id}')" title="Tạm nghỉ / Học lại"><i data-lucide="user-minus" class="w-4 h-4"></i></button>${allowed('admin')?`<button type="button" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 text-red-700 dark:text-red-300" onclick="permanentlyDeleteStudent('${st.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`:''}</div></div></article>`).join('');
       setStudentViewMode(studentViewMode);
       updateStudentSelectionUI();
       if (window.lucide) lucide.createIcons();
@@ -1138,8 +1229,8 @@ const THEME_KEY='vvn_theme_v6';
 
     function exportStudentsCSV() {
       if(!guard('admin'))return;
-      const r=appData.students.map(s=>[s.studentCode,s.name,s.dob||s.birthYear,s.cccd,s.address,s.phone,s.personalPhone,s.clb,s.belt,s.examBatch,s.beltDate,s.status,money(s.baseFee,300000),money(s.discount),s.gender,s.zaloPhone]);
-      downloadExcelTable('danh-sach-mon-sinh-'+getCurrentMonth()+'.xlsx',[STUDENT_HEADERS,...r],{sheetName:'Môn sinh',widths:[15,30,16,20,38,20,20,36,18,22,16,18,17,17,14,26],dateCols:[2,10],moneyCols:[12,13],textCols:[0,3,5,6,15],freezeCols:2});
+      const r=appData.students.map(s=>[s.studentCode,s.name,s.dob||s.birthYear,s.cccd,s.address,s.phone,s.personalPhone,s.clb,s.belt,s.examBatch,s.beltDate,statusOn(s),money(s.baseFee,300000),money(s.discount),s.gender,s.zaloPhone,(s.statusHistory||[]).filter(e=>e.date>dateVN()).map(e=>e.date+" "+e.status).join("; ")]);
+      downloadExcelTable('danh-sach-mon-sinh-'+getCurrentMonth()+'.xlsx',[[...STUDENT_HEADERS,'Lịch thay đổi sắp tới'],...r],{sheetName:'Môn sinh',widths:[15,30,16,20,38,20,20,36,18,22,16,18,17,17,14,26,38],dateCols:[2,10],moneyCols:[12,13],textCols:[0,3,5,6,15],freezeCols:2});
     }
 
     function configureStudentExcelUI(){
@@ -1182,7 +1273,11 @@ const THEME_KEY='vvn_theme_v6';
       document.getElementById('stuClb').value = s?.clb || appData.students[0]?.clb || 'Chưa phân CLB';
       document.getElementById('stuBelt').value = s?.belt || 'Lam đai';
       document.getElementById('stuBaseFee').value = s?.baseFee ?? 300000;
-      document.getElementById('stuStatus').value = s?.status || 'Đang học';
+      const sel=document.getElementById('stuStatus');
+      sel.value=s?.status||'Đang học';sel.disabled=!!s;sel.classList.toggle('hidden',!!s);
+      document.getElementById('leaveProfileButton').classList.toggle('hidden',!s);
+      document.getElementById('leaveProfileButton').textContent=s?'Trạng thái: '+statusOn(s)+' · Quản lý nghỉ / học lại':'';
+      
       document.getElementById('stuAddress').value = s?.address || '';
       document.getElementById('stuDiscount').value=s?.discount||0;
       document.getElementById('stuExamBatch').value=s?.examBatch||'';
@@ -1234,7 +1329,8 @@ const THEME_KEY='vvn_theme_v6';
         discount:money(document.getElementById('stuDiscount').value),
         examBatch:document.getElementById('stuExamBatch').value.trim(),
         beltDate:document.getElementById('stuBeltDate').value,
-        status: document.getElementById('stuStatus').value,
+        status: appData.students.find(s=>s.id===id)?.status||document.getElementById('stuStatus').value,
+        statusHistory:appData.students.find(s=>s.id===id)?.statusHistory||[],
         address: document.getElementById('stuAddress').value.trim(),
         
       };
@@ -1263,12 +1359,73 @@ const THEME_KEY='vvn_theme_v6';
       document.getElementById('stuPasswordInput').value='';closeStudentModal();renderStudents();
     }
 
-    async function deleteStudent(stuId) {
-      if(!guard('admin'))return;
+    function configureLeaveUI(){
+      const filter=document.getElementById('stuStatusFilter');
+      if(filter&&!Array.from(filter.options).some(x=>x.value==='Tạm nghỉ'))filter.add(new Option('Tạm nghỉ','Tạm nghỉ'));
+      const sel=document.getElementById('stuStatus');
+      if(sel&&!document.getElementById('leaveProfileButton')){
+        const btn=document.createElement('button');btn.id='leaveProfileButton';btn.type='button';btn.className='hidden mt-2 text-sm font-bold text-blue-700 dark:text-blue-300 underline';
+        btn.onclick=()=>{const id=document.getElementById('stuEditId').value;if(confirm('Mở quản lý trạng thái? Các thay đổi hồ sơ chưa lưu sẽ không được giữ.')){closeStudentModal();deleteStudent(id);}};
+        sel.after(btn);
+      }
+      if(document.getElementById('leaveDialog'))return;
+      const dlg=document.createElement('dialog');dlg.id='leaveDialog';dlg.className='rounded-2xl border border-slate-200 shadow-xl p-0 w-full max-w-lg bg-white text-slate-800 dark:bg-slate-800 dark:text-slate-100';
+      dlg.style.cssText='margin:auto;max-height:90vh;max-width:min(94vw,32rem);overflow:auto;';
+      dlg.innerHTML=`<form id="leaveForm" class="p-5 space-y-4">
+        <h3 class="text-lg font-extrabold text-vvnBlue dark:text-vvnYellow">Quản lý trạng thái môn sinh</h3>
+        <p id="leaveName" class="font-bold"></p>
+        <div id="leaveHistory" class="text-xs bg-slate-100 dark:bg-slate-700 rounded-lg p-3 max-h-40 overflow-auto"></div>
+        <label class="block text-sm font-bold">Thao tác<select id="leaveAction" class="w-full mt-1 rounded-lg border border-slate-300 p-2 bg-white dark:bg-slate-700"><option value="Tạm nghỉ">Tạm nghỉ có ngày trở lại</option><option value="Đang học">Đi học lại / hủy lịch nghỉ chưa bắt đầu</option><option value="Nghỉ học">Nghỉ học (chưa có ngày trở lại)</option></select></label>
+        <label class="block text-sm font-bold">Ngày có hiệu lực<input id="leaveStart" type="date" required class="w-full mt-1 rounded-lg border border-slate-300 p-2 bg-white dark:bg-slate-700"></label>
+        <label id="leaveReturnWrap" class="block text-sm font-bold">Ngày học lại (tự động)<input id="leaveReturn" type="date" class="w-full mt-1 rounded-lg border border-slate-300 p-2 bg-white dark:bg-slate-700"></label>
+        <label class="block text-sm font-bold">Lý do / ghi chú (không bắt buộc)<textarea id="leaveReason" maxlength="250" rows="2" class="w-full mt-1 rounded-lg border border-slate-300 p-2 bg-white dark:bg-slate-700"></textarea></label>
+        <p class="text-xs text-slate-500">Giữ nguyên mã, học phí đã thu và điểm danh đã ghi. Lưu sẽ thay lịch tương lai; mốc đã qua được giữ nguyên. Nghỉ trọn tháng: miễn thu nếu chưa đóng.</p>
+        <div class="flex justify-end gap-2"><button id="leaveCancel" type="button" class="px-4 py-2 rounded-lg bg-slate-100 text-slate-700 font-bold">Hủy</button><button id="leaveSave" type="submit" class="px-4 py-2 rounded-lg bg-vvnBlue text-white font-bold">Lưu thay đổi</button></div>
+      </form>`;
+      document.body.append(dlg);
+      dlg.querySelector('#leaveCancel').onclick=()=>dlg.close();
+      dlg.querySelector('#leaveAction').onchange=()=>updateLeaveForm();
+      dlg.querySelector('#leaveStart').onchange=()=>updateLeaveForm();
+      dlg.querySelector('#leaveForm').onsubmit=saveLeaveStatus;
+    }
+    let leaveStudentId='';
+    function updateLeaveForm(){
+      const temp=document.getElementById('leaveAction').value==='Tạm nghỉ', ret=document.getElementById('leaveReturn');
+      document.getElementById('leaveReturnWrap').classList.toggle('hidden',!temp);
+      ret.required=temp;ret.disabled=!temp;
+      const start=document.getElementById('leaveStart').value;
+      const d=new Date(start+'T00:00:00Z');if(!isNaN(d.getTime())){d.setUTCDate(d.getUTCDate()+1);ret.min=d.toISOString().slice(0,10);}
+    }
+    function deleteStudent(stuId){
+      if(!guard('admin')||busy)return;
       const st=appData.students.find(s=>s.id===stuId);if(!st)return;
-      if(st.status==='Nghỉ học')return showToast('Môn sinh đang ở trạng thái nghỉ học.','warning');
-      if(!confirm('Chuyển '+st.name+' sang Nghỉ học? Lịch sử điểm danh và học phí sẽ được giữ.'))return;
-      st.status='Nghỉ học';if(!await saveAppData())return;renderStudents();showToast('Đã chuyển trạng thái Nghỉ học.');
+      configureLeaveUI();leaveStudentId=stuId;
+      const today=dateVN(),h=st.statusHistory||[];
+      document.getElementById('leaveName').textContent=st.name+' · '+st.studentCode+' · '+statusOn(st);
+      document.getElementById('leaveHistory').innerHTML='<strong>Mốc trạng thái</strong><div>Ban đầu: '+esc(st.status)+'</div>'+h.map(e=>'<div class="mt-1">'+esc(e.date.split('-').reverse().join('/'))+' · '+esc(e.status)+(e.date>today?' (dự kiến)':'')+(e.reason?' · '+esc(e.reason):'')+'</div>').join('');
+      const start=document.getElementById('leaveStart');
+      const completed=h.filter(e=>e.date<today).at(-1)?.date;
+      const min=today.slice(0,7)+'-01';
+      if(completed&&completed>=min){const d=new Date(completed+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1);start.min=d.toISOString().slice(0,10);}else start.min=min;
+      start.value=today;
+      document.getElementById('leaveAction').value=statusOn(st)==='Đang học'?'Tạm nghỉ':'Đang học';
+      document.getElementById('leaveReturn').value=h.find(e=>e.date>today&&e.status==='Đang học')?.date||'';
+      document.getElementById('leaveReason').value='';updateLeaveForm();
+      document.getElementById('leaveDialog').showModal();
+    }
+    async function saveLeaveStatus(e){
+      e.preventDefault();if(!guard('admin')||busy)return;
+      const st=appData.students.find(s=>s.id===leaveStudentId);if(!st)return;
+      const today=dateVN(),date=document.getElementById('leaveStart').value,action=document.getElementById('leaveAction').value,back=document.getElementById('leaveReturn').value,reason=document.getElementById('leaveReason').value.trim(),history=st.statusHistory||[];
+      if(!date||date<today.slice(0,7)+'-01'||history.some(x=>x.date>=date&&x.date<today)||action==='Tạm nghỉ'&&(!back||back<=date))return showToast('Ngày không phù hợp hoặc trùng mốc đã qua.','error');
+      const next=history.filter(x=>x.date<date&&x.date<=today);
+      next.push({date,status:action,reason});
+      if(action==='Tạm nghỉ')next.push({date:back,status:'Đang học',reason:'Học lại theo lịch'});
+      if(next.length>240)return showToast('Đã đạt giới hạn mốc trạng thái.','error');
+      if(!confirm('Lưu thay đổi trạng thái của '+st.name+' từ '+date+'? Lịch tương lai trước đó (nếu có) sẽ được thay thế.'))return;
+      st.statusHistory=next;
+      const dlg=document.getElementById('leaveDialog'),save=document.getElementById('leaveSave');save.disabled=true;
+      try{if(await saveAppData()){dlg.close();refreshVisible();showToast('Đã lưu lịch trạng thái môn sinh.');}}finally{save.disabled=false;}
     }
 
     async function permanentlyDeleteStudent(stuId) {
@@ -1277,7 +1434,7 @@ const THEME_KEY='vvn_theme_v6';
       // Inform the admin early; the server repeats these checks on locked, current data.
       const hasAttendance=Object.values(appData.attendance||{}).some(rows=>Object.values(rows[stuId]||{}).some(Boolean));
       const hasTuition=Object.values(appData.tuition||{}).some(rows=>Object.hasOwn(rows,stuId));
-      if(hasAttendance||hasTuition)return showToast('Không thể xóa môn sinh đã có lịch sử điểm danh hoặc học phí. Hãy chuyển sang Nghỉ học.','warning');
+      if(hasAttendance||hasTuition||st.statusHistory?.length)return showToast('Không thể xóa môn sinh đã có lịch sử trạng thái, điểm danh hoặc học phí. Hãy chuyển sang Nghỉ học.','warning');
       if(!confirm('XÓA VĨNH VIỄN môn sinh '+st.name+' ('+st.studentCode+')? Hồ sơ sẽ bị xóa khỏi danh sách và tài khoản môn sinh liên quan sẽ bị khóa. Thao tác này không thể hoàn tác trực tiếp.'))return;
       setBusy(true);
       try{
@@ -1312,7 +1469,7 @@ const THEME_KEY='vvn_theme_v6';
       const sel = document.getElementById('attClbFilter');
       if (!sel) return;
       const prev = sel.value || 'all';
-      const clubs = Array.from(new Set(appData.students.filter(canAttend).map(s => (s.clb || '').trim()).filter(Boolean))).sort();
+      const clubs = Array.from(new Set(appData.students.filter(s=>attendanceMonthStudent(s,getCurrentMonth())).map(s => (s.clb || '').trim()).filter(Boolean))).sort();
       sel.innerHTML = `<option value="all">Tất cả CLB</option>` +
         clubs.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
       sel.value = clubs.includes(prev) ? prev : 'all';
@@ -1346,10 +1503,16 @@ const THEME_KEY='vvn_theme_v6';
 
     function getFilteredAttendanceStudents() {
       const clb=document.getElementById('attClbFilter')?.value||'all';
-      return appData.students.filter(s=>canAttend(s)&&(clb==='all'||s.clb.trim()===clb));
+      return appData.students.filter(s=>attendanceMonthStudent(s,getCurrentMonth())&&(clb==='all'||s.clb.trim()===clb));
     }
 
+    function configureExcusedAttendanceUI(){
+      const label=document.getElementById('attMonthLabel');
+      const info=label?.parentElement?.parentElement?.querySelector('p');
+      if(info)info.innerHTML='Chạm từng ô: <strong>C</strong> Có mặt · <strong>V</strong> Vắng · <strong>T</strong> Đi trễ · <strong class="text-blue-600">P</strong> Nghỉ có phép · <strong>L</strong> Lễ/Tết. P, L không tính vào tỷ lệ vắng. N là tạm nghỉ hoặc nghỉ học.';
+    }
     function renderAttendanceTable() {
+      configureExcusedAttendanceUI();
       populateAttendanceClubFilter();
       const m = getCurrentMonth();
       document.getElementById('attMonthLabel').textContent = formatMonthDisplay(m);
@@ -1367,10 +1530,11 @@ const THEME_KEY='vvn_theme_v6';
         let absent = 0, validTotal = 0;
         const cells = sessions.map(sess => {
           const val = rec[sess.key] || '';
-          if (val !== 'L' && val !== '') validTotal++;
+          const off=statusOn(s,sess.key)!=='Đang học';
+          if (['C','V','T'].includes(val)) validTotal++;
           if (val === 'V') absent++;
-          const cls = val === 'C' ? 'bg-emerald-500 text-white' : val === 'V' ? 'bg-rose-500 text-white' : val === 'T' ? 'bg-amber-400 text-vvnBlue' : val === 'L' ? 'bg-purple-500 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-400';
-          return `<td class="p-1 text-center"><button type="button" onclick="cycleAttendance('${s.id}', '${sess.key}')" aria-label="${esc(s.name)} - ${sess.dateLabel}: ${val||'Chưa điểm danh'}" ${sess.key>dateVN()?'disabled':''} title="${sess.dayLabel} ${sess.dateLabel}" class="w-8 h-8 rounded-lg font-extrabold ${cls}">${val || '-'}</button></td>`;
+          const cls = val === 'C' ? 'bg-emerald-500 text-white' : val === 'V' ? 'bg-rose-500 text-white' : val === 'T' ? 'bg-amber-400 text-vvnBlue' : val === 'P' ? 'bg-blue-500 text-white' : val === 'L' ? 'bg-purple-500 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-400';
+          return `<td class="p-1 text-center"><button type="button" onclick="cycleAttendance('${s.id}', '${sess.key}')" aria-label="${esc(s.name)} - ${sess.dateLabel}: ${val==='P'?'Nghỉ có phép':val||'Chưa điểm danh'}" ${sess.key>dateVN()||off?'disabled':''} title="${sess.dayLabel} ${sess.dateLabel}${off?' · '+esc(statusOn(s,sess.key)):val==='P'?' · Nghỉ có phép':sess.key>dateVN()?' · Chưa đến ngày học':''}" class="w-8 h-8 rounded-lg font-extrabold ${cls}">${val || (off?'N':'-')}</button></td>`;
         }).join('');
         const rate = validTotal > 0 ? Math.round((absent / validTotal) * 100) : 0;
         return `<tr class="hover:bg-blue-50/30 dark:hover:bg-slate-700/30">
@@ -1382,11 +1546,11 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     async function cycleAttendance(stuId, dateKey) {
-      if(!canAttend(appData.students.find(s=>s.id===stuId)) || dateKey>dateVN() || !getScheduleDatesForMonth(getCurrentMonth(),attendanceSchedule).some(x=>x.key===dateKey))return;
+      if(!canAttend(appData.students.find(s=>s.id===stuId),dateKey) || dateKey>dateVN() || !getScheduleDatesForMonth(getCurrentMonth(),attendanceSchedule).some(x=>x.key===dateKey))return;
       const m = getCurrentMonth();
       appData.attendance[m] = appData.attendance[m] || {};
       appData.attendance[m][stuId] = appData.attendance[m][stuId] || {};
-      const order = ['', 'C', 'V', 'T', 'L'];
+      const order = ['', 'C', 'V', 'T', 'P', 'L'];
       const cur = appData.attendance[m][stuId][dateKey] || '';
       appData.attendance[m][stuId][dateKey] = order[(order.indexOf(cur) + 1) % order.length];
       if(!await saveAppData())return;
@@ -1394,7 +1558,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     async function markAllAttendance(val) {
-      const m=getCurrentMonth(),date=document.getElementById('attDaySelect').value,students=getFilteredAttendanceStudents();
+      const m=getCurrentMonth(),date=document.getElementById('attDaySelect').value,students=getFilteredAttendanceStudents().filter(s=>canAttend(s,date));
       if(!date||date>dateVN()||!students.length||!getScheduleDatesForMonth(m,attendanceSchedule).some(x=>x.key===date))return showToast('Chọn một buổi đã đến hạn và CLB phù hợp.','warning');
       if(!confirm('Đánh dấu '+val+' cho '+students.length+' môn sinh trong buổi '+date+'?'))return;
       appData.attendance[m] ||= {};
@@ -1408,8 +1572,8 @@ const THEME_KEY='vvn_theme_v6';
     function exportAttendanceCSV(){
       if(!allowed('admin')&&!allowed('coach'))return;
       const m=getCurrentMonth(),days=getScheduleDatesForMonth(m,attendanceSchedule);
-      const rows=getFilteredAttendanceStudents().map(st=>{const rec=appData.attendance[m]?.[st.id]||{};return [st.studentCode,st.name,st.clb,...days.map(x=>rec[x.key]||''),getStudentAbsenceRate(st.id,m)];});
-      downloadExcelTable('diem-danh-'+m+'.xlsx',[['Mã số','Họ tên','Đơn vị',...days.map(x=>x.dateLabel+'/'+m.slice(0,4)),'Tỷ lệ vắng (%)'],...rows],{sheetName:'Điểm danh',widths:[15,30,35,...days.map(()=>14),17],textCols:[0],centerCols:days.map((_,i)=>i+3),percentCols:[days.length+3],freezeCols:3});
+      const rows=getFilteredAttendanceStudents().map(st=>{const rec=appData.attendance[m]?.[st.id]||{};return [st.studentCode,st.name,st.clb,...days.map(x=>rec[x.key]||(statusOn(st,x.key)!=='Đang học'?'Nghỉ':'')),days.filter(x=>rec[x.key]==='P').length,getStudentAbsenceRate(st.id,m)];});
+      downloadExcelTable('diem-danh-'+m+'.xlsx',[['Mã số','Họ tên','Đơn vị',...days.map(x=>x.dateLabel+'/'+m.slice(0,4)),'Số buổi nghỉ có phép','Tỷ lệ vắng (%)'],...rows],{sheetName:'Điểm danh',widths:[15,30,35,...days.map(()=>14),23,17],textCols:[0],centerCols:days.map((_,i)=>i+3),percentCols:[days.length+4],freezeCols:3});
     }
     function onTuitionMonthChange(val) {
       if (!val) return;
@@ -1526,7 +1690,7 @@ const THEME_KEY='vvn_theme_v6';
             <div class="text-xs text-slate-500 mt-1">${unpaidCount} môn sinh chưa đóng</div>
           </div>
           <div class="rounded-2xl p-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm">
-            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Miễn thu (Nghỉ học / ≥80% vắng)</div>
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Miễn thu (Nghỉ trọn tháng / ≥80% vắng)</div>
             <div class="text-2xl sm:text-3xl font-extrabold text-slate-800 dark:text-white mt-1">${exemptCount}</div>
             <div class="text-xs text-slate-500 mt-1">Không tính nợ học phí</div>
           </div>`;
@@ -1551,7 +1715,7 @@ const THEME_KEY='vvn_theme_v6';
           { key: 'all', label: `Tất cả (${countAll})`, active: 'bg-vvnBlue text-white', idle: 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200' },
           { key: 'paid', label: `Đã thu (${countPaid})`, active: 'bg-emerald-600 text-white', idle: 'bg-emerald-50 text-emerald-700 border border-emerald-200' },
           { key: 'unpaid', label: `Chưa thu (${countUnpaid})`, active: 'bg-rose-600 text-white', idle: 'bg-rose-50 text-rose-700 border border-rose-200' },
-          { key: 'exempt', label: `Nghỉ học / Miễn thu (${countExempt})`, active: 'bg-slate-700 text-white', idle: 'bg-slate-100 text-slate-600 border border-slate-200' }
+          { key: 'exempt', label: `Nghỉ trọn tháng / Miễn thu (${countExempt})`, active: 'bg-slate-700 text-white', idle: 'bg-slate-100 text-slate-600 border border-slate-200' }
         ];
         pillsEl.innerHTML = pills.map(p =>
           `<button type="button" onclick="setTuitionPillFilter('${p.key}')" class="px-3 py-1.5 rounded-full text-[11px] font-bold transition ${tuitionPillFilter === p.key ? p.active : p.idle}">${p.label}</button>`
@@ -1777,7 +1941,83 @@ const THEME_KEY='vvn_theme_v6';
     // ==========================================
     // SETTINGS (ADMIN)
     // ==========================================
+    function configureParentSettingsUI(){
+      const settings=document.getElementById('tab-settings');
+      if(!settings||document.getElementById('parentAdminSection'))return;
+      const section=document.createElement('section');section.id='parentAdminSection';section.className='bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-sm border border-slate-200 dark:border-slate-700 space-y-4';
+      section.innerHTML=`<h3 class="text-base font-extrabold text-vvnBlue dark:text-vvnYellow">Quản lý tài khoản phụ huynh</h3>
+        <form id="parentAdminForm" class="space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label class="block text-sm font-bold">SĐT phụ huynh<input type="tel" id="parentPhoneInput" required autocomplete="off" class="mt-1 w-full p-2 rounded-lg border border-slate-300 bg-white dark:bg-slate-900" placeholder="Nhập SĐT trong hồ sơ môn sinh"></label>
+            <label class="block text-sm font-bold">Tên phụ huynh<input id="parentNameInput" required maxlength="160" autocomplete="off" class="mt-1 w-full p-2 rounded-lg border border-slate-300 bg-white dark:bg-slate-900" placeholder="Họ tên phụ huynh"></label>
+          </div>
+          <div id="parentPasswordWrap"><label for="parentPasswordInput" class="block text-sm font-bold">Mật khẩu tạm</label><div class="flex gap-2 mt-1"><input id="parentPasswordInput" type="password" minlength="12" maxlength="128" required autocomplete="new-password" class="min-w-0 flex-1 p-2 rounded-lg border border-slate-300 bg-white dark:bg-slate-900" placeholder="Tối thiểu 12 ký tự"><button type="button" id="parentGeneratePassword" class="px-3 py-2 rounded-lg font-bold text-xs bg-slate-100 text-slate-700">Tạo mã tạm</button></div></div>
+          <p class="text-xs text-slate-500">Xác minh phụ huynh trước khi cấp tài khoản. Chỉ chọn những môn sinh thuộc gia đình, có đúng SĐT phụ huynh đã đăng ký.</p>
+          <div id="parentCandidates" class="max-h-56 overflow-y-auto p-3 rounded-xl bg-slate-50 dark:bg-slate-900 space-y-2"></div>
+          <div class="flex flex-wrap gap-2"><button type="submit" id="parentSaveBtn" class="px-4 py-2 rounded-lg bg-vvnBlue text-vvnYellow font-bold">Cấp tài khoản phụ huynh</button><button type="button" id="parentCancelEdit" class="hidden px-4 py-2 rounded-lg bg-slate-100 text-slate-700 font-bold">Hủy chỉnh sửa</button></div>
+        </form>
+        <h4 class="text-sm font-bold">Tài khoản đã cấp</h4><div id="parentListWrap" class="divide-y divide-slate-200 dark:divide-slate-700 text-sm"></div>`;
+      settings.prepend(section);
+      document.getElementById('parentPhoneInput').oninput=()=>renderParentCandidates();
+      document.getElementById('parentAdminForm').onsubmit=saveParentAccount;
+      document.getElementById('parentCancelEdit').onclick=()=>resetParentForm();
+      document.getElementById('parentGeneratePassword').onclick=()=>{
+        const pwd=document.getElementById('parentPasswordInput');pwd.value=crypto.randomUUID().replace(/-/g,'').slice(0,18);pwd.type='text';
+      };
+    }
+    function selectedParentIds(){
+      return [...document.querySelectorAll('#parentCandidates input[type=checkbox]:checked')].map(el=>el.value);
+    }
+    function renderParentCandidates(preselected){
+      const list=document.getElementById('parentCandidates'),input=document.getElementById('parentPhoneInput');
+      if(!list||!input)return;
+      const phone=normalizeMobile(input.value),keep=new Set(preselected||((candidatePhone===phone)?selectedParentIds():[]));candidatePhone=phone;
+      const matching=phone?appData.students.filter(s=>normalizeMobile(s.phone)===phone):[];
+      list.innerHTML=!phone?'<p class="text-sm text-slate-500">Nhập số điện thoại phụ huynh để tìm môn sinh.</p>':!matching.length?'<p class="text-sm text-slate-500">Không tìm thấy môn sinh có SĐT này. Kiểm tra lại hồ sơ môn sinh.</p>':matching.map(s=>`<label class="flex gap-2 items-center p-2 rounded-lg bg-white dark:bg-slate-800"><input type="checkbox" value="${esc(s.id)}" ${keep.has(s.id)?'checked':''} class="w-4 h-4"><span><strong>${esc(s.name)}</strong><span class="block text-xs text-slate-500">${esc(s.studentCode)} · ${esc(s.clb)}</span></span></label>`).join('');
+    }
+    function resetParentForm(){
+      parentEditingPhone='';candidatePhone='';
+      const form=document.getElementById('parentAdminForm');if(!form)return;form.reset();
+      const phone=document.getElementById('parentPhoneInput'),pwd=document.getElementById('parentPasswordInput');
+      phone.disabled=false;pwd.disabled=false;pwd.required=true;pwd.type='password';pwd.value='';
+      document.getElementById('parentPasswordWrap').classList.remove('hidden');
+      document.getElementById('parentSaveBtn').textContent='Cấp tài khoản phụ huynh';
+      document.getElementById('parentCancelEdit').classList.add('hidden');
+      renderParentCandidates([]);
+    }
+    function editParentLinks(phone){
+      if(!guard('admin')||busy)return;
+      const a=appData.parentAccounts.find(x=>x.email===phone);if(!a)return;
+      parentEditingPhone=phone;
+      const input=document.getElementById('parentPhoneInput'),pwd=document.getElementById('parentPasswordInput');
+      input.value=phone;input.disabled=true;document.getElementById('parentNameInput').value=a.name;
+      pwd.value='';pwd.disabled=true;pwd.required=false;pwd.type='password';
+      document.getElementById('parentPasswordWrap').classList.add('hidden');
+      document.getElementById('parentSaveBtn').textContent='Lưu liên kết môn sinh';
+      document.getElementById('parentCancelEdit').classList.remove('hidden');
+      renderParentCandidates(a.studentIds||[]);document.getElementById('parentAdminForm').scrollIntoView({block:'start',behavior:'smooth'});
+    }
+    function renderParentSettings(){
+      configureParentSettingsUI();
+      const list=document.getElementById('parentListWrap');if(!list)return;
+      list.innerHTML=appData.parentAccounts.map(a=>{
+        const linked=(a.studentIds||[]).map(id=>appData.students.find(s=>s.id===id)).filter(s=>s&&normalizeMobile(s.phone)===a.email);
+        return `<div class="py-3 flex flex-wrap items-center justify-between gap-3"><div class="min-w-0"><strong>${esc(a.name)}</strong> · ${esc(a.email)}<div class="text-xs text-slate-500">${esc(linked.map(s=>s.name+' ('+s.studentCode+')').join(', ')||'Chưa liên kết môn sinh')} · ${a.active?'Đang hoạt động':'Đã khóa'}</div></div><div class="flex flex-wrap gap-2"><button type="button" onclick="editParentLinks('${esc(a.email)}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold">Liên kết</button><button type="button" onclick="resetStaffAccount('parent','${esc(a.email)}')" class="px-2 py-1 rounded-lg bg-blue-100 text-blue-700 font-bold">${a.active?'Cấp lại mật khẩu':'Kích hoạt / cấp lại'}</button>${a.active?`<button type="button" onclick="disableAccount('parent','${esc(a.email)}')" class="px-2 py-1 rounded-lg bg-rose-100 text-rose-700 font-bold">Khóa</button>`:''}</div></div>`;
+      }).join('')||'<p class="py-2 text-slate-500">Chưa có tài khoản phụ huynh.</p>';
+      renderParentCandidates();
+    }
+    async function saveParentAccount(e){
+      e.preventDefault();if(!guard('admin')||busy)return;
+      const username=normalizeMobile(document.getElementById('parentPhoneInput').value),name=document.getElementById('parentNameInput').value.trim(),password=document.getElementById('parentPasswordInput').value,studentIds=selectedParentIds();
+      if(!username||!name||!studentIds.length||!parentEditingPhone&&!validPassword(password))return showToast('Nhập đúng SĐT, họ tên, chọn ít nhất một môn sinh và mật khẩu tạm từ 12 ký tự.','warning');
+      if(!confirm('Xác nhận bạn đã kiểm tra đúng phụ huynh và '+studentIds.length+' môn sinh được liên kết?'))return;
+      setBusy(true);
+      try{acceptSnapshot(await api(parentEditingPhone?'parent_links':'parent_create',{username,name,password:parentEditingPhone?undefined:password,studentIds}));resetParentForm();renderSettings();showToast('Đã lưu tài khoản phụ huynh.');}
+      catch(err){showToast(err.message,'error');}finally{setBusy(false);}
+    }
     function renderSettings() {
+      if(!guard('admin'))return;
+      renderParentSettings();
       renderLogos();
       document.getElementById('logoScaleRange').value = appData.logoScale || 100;
       document.getElementById('logoScaleVal').textContent = `${appData.logoScale || 100}%`;
@@ -1843,13 +2083,34 @@ const THEME_KEY='vvn_theme_v6';
       }
     }
 
+    function configureClubLogoUI(){
+      const preview=document.getElementById('settingsLogoPreview');
+      const input=preview?.parentElement?.querySelector('input[type=file]');
+      if(!input||document.getElementById('removeClubLogoBtn'))return;
+      input.id='clubLogoFileInput';
+      const row=document.createElement('div');row.className='flex flex-wrap items-center gap-2';
+      input.before(row);row.append(input);input.classList.remove('w-full');input.classList.add('flex-1','min-w-0');input.style.maxWidth='100%';
+      const btn=document.createElement('button');btn.id='removeClubLogoBtn';btn.className='px-3 py-2 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 text-xs font-bold whitespace-nowrap';btn.type='button';btn.innerHTML='<i data-lucide="trash-2" class="w-4 h-4 inline-block mr-1"></i>Xóa logo';btn.onclick=removeClubLogo;row.append(btn);
+      renderLogos();
+    }
+    async function removeClubLogo(){
+      if(!guard('admin')||busy||!appData.logo)return;
+      if(!confirm('Xóa logo tròn CLB hiện tại? Hệ thống sẽ trở về hình VVN mặc định.'))return;
+      logoReadVersion++;appData.logo='';appData.logoScale=100;
+      if(!await saveAppData())return;
+      const input=document.getElementById('clubLogoFileInput');if(input)input.value='';
+      const scale=document.getElementById('logoScaleRange'),label=document.getElementById('logoScaleVal');
+      if(scale)scale.value=100;if(label)label.textContent='100%';
+      renderLogos();showToast('Đã xóa logo CLB.');
+    }
     function uploadLogo(e) {
-      if(!guard('admin'))return;
+      if(!guard('admin')||busy)return;
       const file = e.target.files?.[0];
       if (!file) return;
       if(!/^image\/(png|jpeg|webp|gif)$/.test(file.type)||file.size>450*1024)return showToast("Chọn PNG, JPEG hoặc WebP dưới 450 KB.","error");
-      const r = new FileReader();
-      r.onload = async () => { appData.logo = safeImage(r.result); if(!await saveAppData())return; renderLogos(); showToast('Đã cập nhật Logo!'); };
+      const r = new FileReader(),readVersion=++logoReadVersion,owner=currentSession?.id;
+      r.onload = async () => { if(readVersion!==logoReadVersion||!allowed('admin')||currentSession?.id!==owner||busy)return;const img=safeImage(r.result);if(!img)return showToast('Tệp ảnh không hợp lệ.','error');appData.logo=img;if(!await saveAppData())return;renderLogos();showToast('Đã cập nhật Logo!'); };
+      r.onerror=()=>showToast('Không đọc được tệp ảnh.','error');
       r.readAsDataURL(file);
     }
 
@@ -1926,7 +2187,7 @@ const THEME_KEY='vvn_theme_v6';
     function exportBackupJSON(){
       if(!guard('admin')||busy)return;
       if(!confirm('File sao lưu chứa hồ sơ môn sinh và dữ liệu tài chính. Chỉ lưu ở nơi được bảo vệ. Tiếp tục?'))return;
-      const {adminAccounts,coachAccounts,studentAccounts,...records}=appData;
+      const {adminAccounts,coachAccounts,studentAccounts,parentAccounts,...records}=appData;
       const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(records,null,2)],{type:'application/json'}));a.href=url;a.download='vovinam-backup-'+dateVN()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
 
@@ -1936,7 +2197,7 @@ const THEME_KEY='vvn_theme_v6';
         if(file.size>2_700_000)throw Error('File quá lớn.');
         const data=JSON.parse(await file.text());if(!validBackup(data))throw Error('File sao lưu không hợp lệ.');
         if(!confirm('Khôi phục hồ sơ, điểm danh, học phí và sổ quỹ trên máy chủ? Tài khoản và mật khẩu cũ không được nhập.'))return;
-        const {adminAccounts,coachAccounts,studentAccounts,...records}=data;
+        const {adminAccounts,coachAccounts,studentAccounts,parentAccounts,...records}=data;
         appData={...emptyData(),...records,students:records.students.map(({password,pass,...st})=>st)};
         if(await saveAppData()){refreshVisible();showToast('Đã khôi phục dữ liệu từ sao lưu lên máy chủ.');}
       }catch(e){showToast(e.message,'error');}finally{e.target.value='';}
@@ -1956,7 +2217,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     function copyStudentTransferNote(){
-      const st=appData.students.find(x=>x.id===currentSession?.studentId);if(st)copyText(st.studentCode+' HP '+formatMonthDisplay(getCurrentMonth()),'nội dung CK');
+      const st=getPortalStudent();if(st)copyText(st.studentCode+' HP '+formatMonthDisplay(getCurrentMonth()),'nội dung CK');
     }
     function closeStaffReset(){document.getElementById("staffResetModal").classList.add("hidden");}
 
@@ -1965,10 +2226,14 @@ const THEME_KEY='vvn_theme_v6';
       try{if(localStorage.getItem(THEME_KEY)==='dark')document.documentElement.classList.add('dark');}catch{}
       normalizeStudentTerminology();
       configureStudentExcelUI();
+      configureLeaveUI();
+      configureLoginFamilyUI();
+      configureClubLogoUI();
+      configureExcusedAttendanceUI();
       configureStudentSelectionUI();
       document.getElementById('globalMonthPicker').value=currentMonthVN();
       document.getElementById('stuDob').max=dateVN();document.getElementById('stuBeltDate').max=dateVN();
-      renderLogos();switchLoginTab('admin');
+      renderLogos();switchLoginTab(readRememberedLogin()?.role||'admin');
       try{
         const result=await api('me');showSession(result);
       }catch(e){

@@ -8,6 +8,17 @@ const clean=(v,max=200,required=false)=>{
   v=v.trim();if(v.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v)||required&&!v)fail('Văn bản thiếu hoặc vượt quá giới hạn.');return v;
 };
 export const loginName=v=>{v=clean(v,150,true).toLowerCase();if(!/^[a-z0-9@._+-]+$/.test(v))fail('Tài khoản chỉ dùng chữ Latin, số và ký tự . _ + - @.');return v;};
+// Normalize Vietnamese mobile numbers; also handle Excel's dropped leading zero.
+export function normalizePhone(value){
+  if(typeof value!=='string'||value.length>40)return '';
+  let s=value.trim().replace(/[\s.()-]/g,'');
+  if(/^(?:\+?84)[35789]\d{8}$/.test(s))s='0'+s.replace(/^\+?84/,'');
+  else if(/^[35789]\d{8}$/.test(s))s='0'+s;
+  return /^0[35789]\d{8}$/.test(s)?s:'';
+}
+export function parentCanView(actor,st){
+  return actor.role==='parent'&&Array.isArray(actor.parent_student_ids)&&actor.parent_student_ids.includes(st.id)&&!!normalizePhone(st.phone)&&normalizePhone(st.phone)===normalizePhone(actor.login);
+}
 const safeKey=v=>{if(typeof v!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(v)||['__proto__','constructor','prototype'].includes(v))fail('Mã định danh không hợp lệ.');return v;};
 const monthValid=v=>typeof v==='string'&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(v);
 const dateValid=v=>{if(typeof v!=='string'||!/^20\d{2}-\d{2}-\d{2}$/.test(v))return false;const d=new Date(v+'T00:00:00Z');return !isNaN(d.getTime())&&d.toISOString().slice(0,10)===v;};
@@ -17,11 +28,34 @@ const image=v=>{v=clean(v,650000);if(v&&!/^data:image\/(?:png|jpeg|webp|gif);bas
 export const emptyState=()=>({students:[],attendance:{},tuition:{},ledger:[],logo:'',logoScale:100,bankInfo:{bankName:'',accountNo:'',accountHolder:'',qrImage:'',qrScale:100,qrFit:'contain',showQr:false}});
 function unique(list,field){if(new Set(list.map(v=>String(v[field]).toLowerCase())).size!==list.length)fail('Dữ liệu trùng mã hoặc định danh.');}
 export function dateVN(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+// The original status is the baseline; dated transitions never change past months.
+export function studentStatusOn(st,day=dateVN()){
+  let status=st.status;
+  for(const e of st.statusHistory||[]){if(e.date>day)break;status=e.status;}
+  return status;
+}
+function normalizeStatusHistory(value){
+  const list=arr(value??[],240).map(e=>{
+    obj(e);if(!dateValid(e.date)||!['Đang học','Tạm nghỉ','Nghỉ học'].includes(e.status))fail('Lịch sử trạng thái không hợp lệ.');
+    return {date:e.date,status:e.status,reason:clean(e.reason,250)};
+  });
+  for(let i=0;i<list.length;i++){
+    if(i&&list[i-1].date>=list[i].date)fail('Các mốc trạng thái phải theo thứ tự ngày, không trùng.');
+    if(list[i].status==='Tạm nghỉ'&&!list[i+1])fail('Tạm nghỉ phải có ngày học lại hoặc mốc kết thúc.');
+  }
+  return list;
+}
+function checkInactiveAttendance(before,after,st,month){
+  for(const day of new Set([...Object.keys(before||{}),...Object.keys(after||{})])){
+    if((before?.[day]||'')!==(after?.[day]||'')&&studentStatusOn(st,day)!=='Đang học')
+      throw new AppError(403,'Không được thay đổi điểm danh trong ngày môn sinh nghỉ.');
+  }
+}
 export function normalizeState(raw) {
   raw=obj(raw);
   const students=arr(raw.students,10000).map(s=>{
     obj(s);
-    const st={id:safeKey(s.id),studentCode:clean(s.studentCode,80,true),name:clean(s.name,160,true),dob:optionalDate(s.dob),birthYear:clean(s.birthYear,4),gender:clean(s.gender,30),phone:clean(s.phone,30),personalPhone:clean(s.personalPhone,30),cccd:clean(s.cccd,30),zaloPhone:clean(s.zaloPhone,200),address:clean(s.address,500),clb:clean(s.clb,150,true),belt:clean(s.belt,80,true),baseFee:num(s.baseFee),discount:num(s.discount),examBatch:clean(s.examBatch,120),beltDate:optionalDate(s.beltDate),status:clean(s.status,30,true)};
+    const st={id:safeKey(s.id),studentCode:clean(s.studentCode,80,true),name:clean(s.name,160,true),dob:optionalDate(s.dob),birthYear:clean(s.birthYear,4),gender:clean(s.gender,30),phone:clean(s.phone,30),personalPhone:clean(s.personalPhone,30),cccd:clean(s.cccd,30),zaloPhone:clean(s.zaloPhone,200),address:clean(s.address,500),clb:clean(s.clb,150,true),belt:clean(s.belt,80,true),baseFee:num(s.baseFee),discount:num(s.discount),examBatch:clean(s.examBatch,120),beltDate:optionalDate(s.beltDate),status:clean(s.status,30,true),statusHistory:normalizeStatusHistory(s.statusHistory)};
     loginName(st.studentCode);if(st.birthYear&&(!/^(19|20)\d{2}$/.test(st.birthYear)||st.birthYear>dateVN().slice(0,4)||st.dob))fail('Năm sinh không hợp lệ.');if(!['Đang học','Nghỉ học'].includes(st.status)||st.discount>st.baseFee||st.dob&&st.dob>dateVN()||st.beltDate&&st.beltDate>dateVN())fail('Hồ sơ môn sinh hoặc mức phí không hợp lệ.');return st;
   });
   unique(students,'id');unique(students,'studentCode');const ids=new Set(students.map(s=>s.id));
@@ -35,7 +69,7 @@ export function normalizeState(raw) {
         if(kind==='attendance'){
           const dates=Object.create(null);
           for(const [day,val] of Object.entries(obj(value))){
-            if(!dateValid(day)||day.slice(0,7)!==m||day>dateVN()||!['C','V','T','L',''].includes(val))fail('Buổi điểm danh không hợp lệ.');
+            if(!dateValid(day)||day.slice(0,7)!==m||day>dateVN()||!['C','V','T','P','L',''].includes(val))fail('Buổi điểm danh không hợp lệ.');
             if(val)dates[day]=val;
           }
           dest[m][id]=dates;
@@ -65,18 +99,18 @@ export function publicAccount(a,st){return {id:a.id,role:a.role,email:a.login,na
 export function scopedState(data,actor,accounts=[]){
   if(actor.role==='admin'){
     const safe=(role)=>accounts.filter(a=>a.active&&a.role===role).map(a=>({email:a.login,name:a.display_name,clubs:a.clubs||[],studentId:a.student_id}));
-    return {...data,adminAccounts:safe('admin'),coachAccounts:safe('coach'),studentAccounts:safe('student').map(a=>({studentId:a.studentId}))};
+    return {...data,adminAccounts:safe('admin'),coachAccounts:safe('coach'),studentAccounts:safe('student').map(a=>({studentId:a.studentId})),parentAccounts:accounts.filter(a=>a.role==='parent').map(a=>({email:a.login,name:a.display_name,active:a.active,studentIds:a.parent_student_ids||[]}))};
   }
   const isCoach=actor.role==='coach';
-  const selected=data.students.filter(s=>isCoach?(actor.clubs||[]).includes(s.clb):s.id===actor.student_id);
+  const selected=data.students.filter(s=>isCoach?(actor.clubs||[]).includes(s.clb):actor.role==='parent'?parentCanView(actor,s):actor.role==='student'&&s.id===actor.student_id);
   const ids=new Set(selected.map(s=>s.id));
   const only=(source)=>Object.fromEntries(Object.entries(source||{}).map(([m,rows])=>[m,Object.fromEntries(Object.entries(rows).filter(([id])=>ids.has(id)))]));
-  const students=selected.map(s=>isCoach?{id:s.id,studentCode:s.studentCode,name:s.name,clb:s.clb,belt:s.belt,status:s.status}:{id:s.id,studentCode:s.studentCode,name:s.name,clb:s.clb,belt:s.belt,status:s.status,baseFee:s.baseFee,discount:s.discount});
+  const students=selected.map(s=>isCoach?{id:s.id,studentCode:s.studentCode,name:s.name,clb:s.clb,belt:s.belt,status:s.status,statusHistory:(s.statusHistory||[]).map(({date,status})=>({date,status}))}:{id:s.id,studentCode:s.studentCode,name:s.name,clb:s.clb,belt:s.belt,status:s.status,statusHistory:(s.statusHistory||[]).map(({date,status})=>({date,status})),baseFee:s.baseFee,discount:s.discount});
   return {...emptyState(),students,attendance:only(data.attendance),tuition:isCoach?{}:only(data.tuition),bankInfo:isCoach?emptyState().bankInfo:data.bankInfo,logo:data.logo,logoScale:data.logoScale};
 }
 export function mergeCoach(data,actor,submitted){
   if(actor.role!=='coach')throw new AppError(403,'Không có quyền.');
-  const ids=new Set(data.students.filter(s=>s.status==='Đang học'&&(actor.clubs||[]).includes(s.clb)).map(s=>s.id));
+  const ids=new Set(data.students.filter(s=>(actor.clubs||[]).includes(s.clb)).map(s=>s.id));
   const out=structuredClone(data);const incoming=obj(submitted.attendance);
   // Save only the attendance cells authorized for the coach; ignore all other client fields.
   for(const [m,rows] of Object.entries(incoming)){
@@ -89,9 +123,10 @@ export function mergeCoach(data,actor,submitted){
       }
       const next={};
       for(const [day,value] of Object.entries(obj(cells))){
-        if(!dateValid(day)||day.slice(0,7)!==m||day>dateVN()||!['C','V','T','L',''].includes(value))fail('Buổi điểm danh không hợp lệ.');
+        if(!dateValid(day)||day.slice(0,7)!==m||day>dateVN()||!['C','V','T','P','L',''].includes(value))fail('Buổi điểm danh không hợp lệ.');
         if(value)next[day]=value;
       }
+      checkInactiveAttendance(data.attendance[m]?.[id],next,data.students.find(s=>s.id===id),m);
       out.attendance[m][id]=next;
     }
   }
@@ -101,5 +136,25 @@ export function applyAdmin(old,raw){
   const data=normalizeState(raw);
   // Preserve historical student IDs. Archiving a pupil is done via status, not destructive deletion.
   const ids=new Set(data.students.map(s=>s.id));if(old.students.some(s=>!ids.has(s.id)))fail('Không được xóa hồ sơ. Hãy chuyển trạng thái Nghỉ học.');
+  const today=dateVN(), prior=new Map(old.students.map(s=>[s.id,s])),provided=new Map(raw.students.map(s=>[s.id,s]));
+  for(const st of data.students){
+    const was=prior.get(st.id);if(!was)continue;
+    if(was.status!==st.status)fail('Hãy cập nhật trạng thái theo ngày trong mục Tạm nghỉ / Học lại.');
+    const next=new Map(st.statusHistory.map(e=>[e.date,e]));
+    for(const e of was.statusHistory||[]){
+      if(e.date<today&&(next.get(e.date)?.status!==e.status||next.get(e.date)?.reason!==e.reason))
+        fail('Không được xóa hoặc sửa mốc trạng thái đã qua.');
+    }
+    for(const e of st.statusHistory){
+      if(e.date<today.slice(0,7)+'-01'&&!(was.statusHistory||[]).some(x=>x.date===e.date))
+        fail('Chỉ bổ sung mốc trạng thái từ đầu tháng hiện tại.');
+    }
+    // Old clients must not silently drop an existing schedule.
+    const supplied=provided.get(st.id);
+    if((was.statusHistory||[]).length&&!Array.isArray(supplied.statusHistory))
+      fail('Vui lòng tải lại trang để cập nhật lịch sử trạng thái.');
+    for(const m of new Set([...Object.keys(old.attendance),...Object.keys(data.attendance)]))
+      checkInactiveAttendance(old.attendance[m]?.[st.id],data.attendance[m]?.[st.id],st,m);
+  }
   return data;
 }

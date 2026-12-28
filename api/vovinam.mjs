@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {getPool,transaction} from '../server/db.mjs';
-import {AppError,loginName,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach} from '../server/domain.mjs';
+import {theoryAction} from '../server/theory.mjs';
+import {AppError,loginName,birthDatePassword,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach} from '../server/domain.mjs';
 import {sha,token,hashPassword,verifyPassword,passwordOK,equalSecret,cookieValue,sessionCookie} from '../server/security.mjs';
 const fail=(status,msg)=>{throw new AppError(status,msg);};
 const json=(status,body,cookie)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff',...(cookie?{'Set-Cookie':cookie}:{})}});
@@ -123,14 +124,27 @@ export async function handle(req){
       await throttle('password:'+actor.id,8);
       if(!passwordOK(b.newPassword))fail(400,'Mật khẩu mới phải có ít nhất 8 ký tự.');
       if(!await verifyPassword(b.oldPassword,actor.password_hash))fail(400,'Mật khẩu hiện tại không đúng.');
+      if(b.newPassword===b.oldPassword)fail(400,'Mật khẩu mới phải khác mật khẩu hiện tại.');
       const hash=await hashPassword(b.newPassword);
       const result=await transaction(async c=>{
         const a=await lookup(req,c,true);if(a.password_hash!==actor.password_hash)fail(409,'Mật khẩu đã đổi ở thiết bị khác.');
+        if(a.role==='student'){
+          const state=await findState(c);
+          const dob=birthDatePassword(state.data.students.find(s=>s.id===a.student_id)?.dob);
+          if(dob&&b.newPassword===dob)fail(400,'Mật khẩu mới không được trùng ngày sinh.');
+        }
         const v=(await c.query('update vovinam.accounts set password_hash=$1,must_change=false where id=$2 returning *',[hash,a.id])).rows[0];
         await c.query('delete from vovinam.sessions where account_id=$1',[a.id]);await audit(c,a,'password_changed');return {t:await createSession(c,v),v:await snapshot(c,v)};
       });return json(200,result.v,sessionCookie(result.t,req));
     }
     if(actor.must_change)fail(403,'Hãy đổi mật khẩu tạm trước khi sử dụng.');
+    if(typeof action==='string'&&action.startsWith('theory_')){
+      const result=await transaction(async c=>{
+        const a=await lookup(req,c,true);
+        return theoryAction(c,a,b,{findState,audit});
+      });
+      return json(200,result);
+    }
     if(action==='save'){
       const result=await transaction(async c=>{
         const a=await lookup(req,c,true);if(a.must_change||!['admin','coach'].includes(a.role))fail(403,'Không có quyền lưu dữ liệu.');
@@ -199,15 +213,23 @@ export async function handle(req){
       });return json(200,response);
     }
     if(action==='account_create'||action==='student_password'){
-      requireRole(actor,'admin');const hash=await hashPassword(b.password);
+      requireRole(actor,'admin');
+      const useBirthDate=action==='student_password'&&b.mode==='dob';
+      if(action==='student_password'&&b.mode!==undefined&&b.mode!=='dob')fail(400,'Cách cấp mật khẩu không hợp lệ.');
+      const hash=useBirthDate?null:await hashPassword(b.password);
       const response=await transaction(async c=>{
         const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change)fail(403,'Hãy đổi mật khẩu.');
         const state=await findState(c,true);
         if(action==='student_password'){
           const st=state.data.students.find(s=>s.id===b.studentId);if(!st)fail(404,'Không tìm thấy môn sinh.');
           const prior=(await c.query('select * from vovinam.accounts where student_id=$1 for update',[st.id])).rows[0];
-          if(prior){await c.query('update vovinam.accounts set password_hash=$1,active=true,must_change=true where id=$2',[hash,prior.id]);await c.query('delete from vovinam.sessions where account_id=$1',[prior.id]);}
-          else await c.query('insert into vovinam.accounts(id,login,display_name,role,student_id,password_hash,must_change) values($1,$2,$3,\'student\',$4,$5,true)',[randomUUID(),'student:'+st.id,st.name,st.id,hash]);
+          const dob=birthDatePassword(st.dob);
+          if(useBirthDate&&prior)fail(409,'Môn sinh đã có tài khoản. Không cấp lại mật khẩu theo ngày sinh.');
+          if(useBirthDate&&!dob)fail(400,'Cần nhập đầy đủ ngày, tháng, năm sinh hợp lệ trước khi cấp mật khẩu.');
+          if(!useBirthDate&&dob&&b.password===dob)fail(400,'Nếu cấp lần đầu bằng ngày sinh, hãy dùng tùy chọn cấp mật khẩu theo ngày sinh. Không dùng ngày sinh khi cấp lại.');
+          const studentHash=useBirthDate?await hashPassword(dob):hash;
+          if(prior){await c.query('update vovinam.accounts set password_hash=$1,active=true,must_change=true where id=$2',[studentHash,prior.id]);await c.query('delete from vovinam.sessions where account_id=$1',[prior.id]);}
+          else await c.query('insert into vovinam.accounts(id,login,display_name,role,student_id,password_hash,must_change) values($1,$2,$3,\'student\',$4,$5,true)',[randomUUID(),'student:'+st.id,st.name,st.id,studentHash]);
           await audit(c,a,'student_password_updated',state.revision);
         }else{
           const role=roleOf(b.role);if(role==='student'||role==='parent')fail(400,'Cấp tài khoản môn sinh hoặc phụ huynh trong mục tương ứng.');

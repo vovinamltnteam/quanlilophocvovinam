@@ -186,7 +186,7 @@ const THEME_KEY='vvn_theme_v6';
     function showSession(result){acceptSnapshot(result);renderLogos();if(currentSession.mustChange)lockPasswordScreen();else enterApp();}
     function clearLocalSession(){
       document.getElementById('leaveDialog')?.close();
-      theoryRequest++;theoryAdminFiles=[];document.getElementById('theoryUploadForm')?.reset();for(const id of ['theoryAdminList','theorySpace','theoryUploadProgress','theoryBeltOptions']){const el=document.getElementById(id);if(el)el.textContent='';}
+      theoryRequest++;theoryAdminFiles=[];document.getElementById('theoryUploadForm')?.reset();syncTheoryFileSelection();for(const id of ['theoryAdminList','theorySpace','theoryUploadProgress','theoryBeltOptions']){const el=document.getElementById(id);if(el)el.textContent='';}
       logoReadVersion++;currentSession=null;appData=emptyData();lastConfirmed=emptyData();revision=0;portalChildId='';parentEditingPhone='';candidatePhone='';
       selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();
       currentReceiptCtx=null;
@@ -436,7 +436,7 @@ const THEME_KEY='vvn_theme_v6';
 
     // Private study material library. The server checks current belt at every download.
     const THEORY_CHUNK_SIZE=1048576,THEORY_MAX_SIZE=10*THEORY_CHUNK_SIZE;
-    let theoryAdminFiles=[],theoryRequest=0;
+    let theoryAdminFiles=[],theoryRequest=0,theoryUploadTask=null;
     function theoryUIKey(v){return String(v||'').normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('vi');}
     function theorySize(n){return n===0?'0 KB':n>=1048576?(n/1048576).toLocaleString('vi-VN',{maximumFractionDigits:1})+' MB':Math.max(1,Math.ceil(n/1024))+' KB';}
     function configureTheoryUI(){
@@ -455,7 +455,7 @@ const THEME_KEY='vvn_theme_v6';
               <div><label for="theoryTitle" class="block text-sm font-bold mb-1">Tên tài liệu</label><input id="theoryTitle" required maxlength="160" placeholder="VD: Lý thuyết ôn thi Lam đai" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"></div>
               <div><label for="theoryBelt" class="block text-sm font-bold mb-1">Cấp đai áp dụng</label><input id="theoryBelt" required maxlength="80" list="theoryBeltOptions" placeholder="Chọn hoặc nhập cấp đai" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"><datalist id="theoryBeltOptions"></datalist></div>
             </div>
-            <div><label for="theoryFile" class="block text-sm font-bold mb-1">Chọn tệp</label><input type="file" required id="theoryFile" accept=".pdf,.docx,.pptx,.xlsx" class="w-full text-sm"><p class="text-xs text-slate-500 mt-1">PDF, DOCX, PPTX, XLSX · tối đa 10 MB/tệp</p></div>
+            <div><label for="theoryFile" class="block text-sm font-bold mb-1">Chọn tệp</label><div class="flex flex-col sm:flex-row sm:items-center gap-2"><input type="file" required id="theoryFile" accept=".pdf,.docx,.pptx,.xlsx" class="w-full min-w-0 flex-1 text-sm"><button type="button" id="theoryRemoveSelected" class="hidden self-start shrink-0 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 px-3 py-2 font-bold text-xs hover:bg-rose-100" disabled>Xóa tệp đã chọn</button></div><p class="text-xs text-slate-500 mt-1">PDF, DOCX, PPTX, XLSX · tối đa 10 MB/tệp</p></div>
             <div class="flex flex-wrap items-center gap-3"><button id="theoryUploadBtn" type="submit" class="px-4 py-2.5 rounded-xl bg-vvnBlue text-vvnYellow font-extrabold text-sm">Đăng tài liệu</button><p id="theoryUploadProgress" role="status" aria-live="polite" class="text-xs text-slate-500"></p></div>
           </form>
         </div>
@@ -465,6 +465,9 @@ const THEME_KEY='vvn_theme_v6';
         </div>`;
       panel.before(section);
       section.querySelector('#theoryUploadForm').onsubmit=uploadTheoryFile;
+      section.querySelector('#theoryFile').onchange=()=>{syncTheoryFileSelection();document.getElementById('theoryUploadProgress').textContent='';};
+      section.querySelector('#theoryRemoveSelected').onclick=removeSelectedTheoryFile;
+      configureTheoryUploadDialog();syncTheoryFileSelection();
       section.querySelector('#theoryFilterBelt').onchange=renderTheoryAdminList;
       section.querySelector('#theoryRefresh').onclick=loadTheoryAdmin;
       section.querySelector('#theoryAdminList').addEventListener('click',event=>{
@@ -475,6 +478,50 @@ const THEME_KEY='vvn_theme_v6';
         if(button.dataset.theoryAction==='edit')editTheoryFile(file);
       });
     }
+    function syncTheoryFileSelection(){
+      const input=document.getElementById('theoryFile'),button=document.getElementById('theoryRemoveSelected');if(!input||!button)return;
+      const hasFile=!!input.files?.length;button.classList.toggle('hidden',!hasFile);button.disabled=!hasFile||!!theoryUploadTask;
+    }
+    function clearSelectedTheoryFile(){
+      const input=document.getElementById('theoryFile');if(input)input.value='';syncTheoryFileSelection();
+    }
+    function removeSelectedTheoryFile(){
+      if(!guard('admin')||busy||theoryUploadTask)return;
+      if(!document.getElementById('theoryFile')?.files?.length)return;
+      clearSelectedTheoryFile();
+      document.getElementById('theoryUploadProgress').textContent='Đã bỏ tệp đã chọn. Bạn có thể chọn tệp khác.';
+    }
+    function configureTheoryUploadDialog(){
+      if(document.getElementById('theoryUploadDialog'))return;
+      // Keep the dialog outside mainApp so setBusy cannot make its cancel button inert.
+      const dialog=document.createElement('dialog');dialog.id='theoryUploadDialog';
+      dialog.className='rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 shadow-xl p-5';
+      dialog.style.cssText='width:min(92vw,28rem);max-height:90vh;margin:auto;';
+      dialog.setAttribute('aria-labelledby','theoryUploadDialogTitle');
+      dialog.innerHTML=`<h3 id="theoryUploadDialogTitle" class="font-extrabold text-vvnBlue dark:text-vvnYellow text-lg mb-2">Đăng tài liệu lý thuyết</h3>
+        <p id="theoryUploadDialogFile" class="text-sm font-bold break-all mb-3"></p>
+        <progress id="theoryUploadMeter" max="100" value="0" class="w-full h-3 mb-2" aria-label="Tiến độ tải tài liệu"></progress>
+        <p id="theoryUploadDialogStatus" role="status" aria-live="polite" class="text-sm text-slate-600 dark:text-slate-300 mb-4"></p>
+        <div class="flex justify-end"><button type="button" id="theoryCancelUpload" class="rounded-xl border border-rose-200 bg-rose-50 text-rose-700 px-4 py-2 font-bold text-sm disabled:opacity-50">Hủy tải lên</button></div>`;
+      document.body.appendChild(dialog);
+      document.getElementById('theoryCancelUpload').onclick=requestTheoryUploadCancel;
+      dialog.addEventListener('cancel',e=>{e.preventDefault();requestTheoryUploadCancel();});
+    }
+    function theoryUploadStatus(message,percent){
+      for(const id of ['theoryUploadProgress','theoryUploadDialogStatus']){const el=document.getElementById(id);if(el)el.textContent=message;}
+      const meter=document.getElementById('theoryUploadMeter');if(meter&&percent!==undefined)meter.value=percent;
+    }
+    function requestTheoryUploadCancel(){
+      const task=theoryUploadTask;
+      if(!task||task.phase!=='upload'||task.cancelRequested)return;
+      task.cancelRequested=true;
+      const button=document.getElementById('theoryCancelUpload');if(button)button.disabled=true;
+      theoryUploadStatus('Đang hủy và xóa phần tệp đã tải lên…');
+    }
+    function checkTheoryUpload(task){
+      if(task.cancelRequested)throw Error('Đã yêu cầu hủy lượt tải lên.');
+      if(theoryUploadTask!==task||currentSession?.id!==task.session||!allowed('admin'))throw Error('Phiên đăng nhập đã thay đổi.');
+    }
     function updateTheoryOptions(){
       const belts=new Map();
       for(const value of [...appData.students.map(s=>s.belt),...theoryAdminFiles.map(f=>f.belt)])if(value&&!belts.has(theoryUIKey(value)))belts.set(theoryUIKey(value),value);
@@ -484,7 +531,7 @@ const THEME_KEY='vvn_theme_v6';
       if(sel){const prev=sel.value;sel.innerHTML='<option value="">Tất cả cấp đai</option>'+values.map(([key,value])=>'<option value="'+esc(key)+'">'+esc(value)+'</option>').join('');if(values.some(([key])=>key===prev))sel.value=prev;}
     }
     function theoryRow(file,isAdmin){
-      return '<div class="p-3 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-wrap gap-3 items-center justify-between"><div class="min-w-0 flex-1 break-words"><p class="font-bold text-sm">'+esc(file.title)+'</p><p class="text-xs text-slate-500 mt-1">'+esc(file.belt)+' · '+esc(file.fileType.toUpperCase())+' · '+theorySize(file.size)+'</p><p class="text-xs text-slate-500 break-all">'+esc(file.filename)+'</p></div><div class="flex flex-wrap gap-2"><button type="button" data-theory-action="download" data-theory-id="'+esc(file.id)+'" class="rounded-lg bg-blue-50 text-blue-700 px-3 py-2 font-bold text-xs">Tải xuống</button>'+(isAdmin?'<button type="button" data-theory-action="edit" data-theory-id="'+esc(file.id)+'" class="rounded-lg bg-slate-100 dark:bg-slate-700 px-3 py-2 font-bold text-xs">Sửa</button><button type="button" data-theory-action="delete" data-theory-id="'+esc(file.id)+'" class="rounded-lg bg-rose-50 text-rose-700 px-3 py-2 font-bold text-xs">Xóa</button>':'')+'</div></div>';
+      return '<div class="p-3 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-wrap gap-3 items-center justify-between"><div class="min-w-0 flex-1 break-words"><p class="font-bold text-sm">'+esc(file.title)+'</p><p class="text-xs text-slate-500 mt-1">'+esc(file.belt)+' · '+esc(file.fileType.toUpperCase())+' · '+theorySize(file.size)+'</p><p class="text-xs text-slate-500 break-all">'+esc(file.filename)+'</p></div><div class="flex flex-wrap gap-2"><button type="button" data-theory-action="download" data-theory-id="'+esc(file.id)+'" class="rounded-lg bg-blue-50 text-blue-700 px-3 py-2 font-bold text-xs">Tải xuống</button>'+(isAdmin?'<button type="button" data-theory-action="edit" data-theory-id="'+esc(file.id)+'" class="rounded-lg bg-slate-100 dark:bg-slate-700 px-3 py-2 font-bold text-xs">Sửa</button><button type="button" data-theory-action="delete" data-theory-id="'+esc(file.id)+'" class="rounded-lg bg-rose-50 text-rose-700 px-3 py-2 font-bold text-xs">Xóa tệp</button>':'')+'</div></div>';
     }
     function renderTheoryAdminList(){
       if(!allowed('admin'))return;
@@ -520,28 +567,55 @@ const THEME_KEY='vvn_theme_v6';
       const bytes=new Uint8Array(buffer),parts=[];for(let i=0;i<bytes.length;i+=16384)parts.push(String.fromCharCode(...bytes.subarray(i,i+16384)));return btoa(parts.join(''));
     }
     async function uploadTheoryFile(e){
-      e.preventDefault();if(!guard('admin')||busy)return;
+      e.preventDefault();if(!guard('admin')||busy||theoryUploadTask)return;
       const form=e.currentTarget,file=document.getElementById('theoryFile').files[0];
-      const title=document.getElementById('theoryTitle').value.trim(),belt=document.getElementById('theoryBelt').value.trim(),progress=document.getElementById('theoryUploadProgress');
+      const title=document.getElementById('theoryTitle').value.trim(),belt=document.getElementById('theoryBelt').value.trim();
       if(!file||!title||!belt)return showToast('Nhập tên, cấp đai và chọn tài liệu.','warning');
       if(!/\.(pdf|docx|pptx|xlsx)$/i.test(file.name)||file.size<1||file.size>THEORY_MAX_SIZE)return showToast('Chỉ nhận PDF, DOCX, PPTX, XLSX tối đa 10 MB/tệp.','error');
       if(!confirm('Đăng tài liệu cho tất cả môn sinh cấp đai “'+belt+'” và phụ huynh đã liên kết?'))return;
-      let fileId='',published=false;const session=currentSession.id;setBusy(true);
+      let fileId='',published=false,beginAttempted=false;
+      const task={session:currentSession.id,phase:'upload',cancelRequested:false};theoryUploadTask=task;
+      const dialog=document.getElementById('theoryUploadDialog'),cancelButton=document.getElementById('theoryCancelUpload');
+      setBusy(true);syncTheoryFileSelection();
       try{
-        progress.textContent='Đang chuẩn bị tải lên…';
+        document.getElementById('theoryUploadDialogFile').textContent=file.name;
+        cancelButton.disabled=false;theoryUploadStatus('Đang chuẩn bị tải lên…',0);dialog.showModal();
+        checkTheoryUpload(task);beginAttempted=true;
         const start=await api('theory_begin',{title,belt,filename:file.name,size:file.size});fileId=start.fileId;
+        checkTheoryUpload(task);
         for(let i=0;i<start.parts;i++){
-          if(currentSession?.id!==session||!allowed('admin'))throw Error('Phiên đăng nhập đã thay đổi.');
-          const content=arrayToTheoryBase64(await file.slice(i*THEORY_CHUNK_SIZE,(i+1)*THEORY_CHUNK_SIZE).arrayBuffer());
-          await api('theory_chunk',{fileId,index:i,content});progress.textContent='Đang tải lên '+Math.round((i+1)/start.parts*100)+'%';
+          checkTheoryUpload(task);
+          const bytes=await file.slice(i*THEORY_CHUNK_SIZE,(i+1)*THEORY_CHUNK_SIZE).arrayBuffer();
+          checkTheoryUpload(task);
+          const content=arrayToTheoryBase64(bytes);
+          await api('theory_chunk',{fileId,index:i,content});
+          checkTheoryUpload(task);
+          const percent=Math.round((i+1)/start.parts*100);theoryUploadStatus('Đang tải lên '+percent+'%',percent);
         }
-        await api('theory_finish',{fileId});published=true;form.reset();progress.textContent='Đã đăng tài liệu.';showToast('Đã đăng tài liệu theo cấp đai.');
+        // Once finish starts, never cancel/delete a possibly published document.
+        checkTheoryUpload(task);task.phase='finish';cancelButton.disabled=true;
+        theoryUploadStatus('Đang hoàn tất đăng tài liệu…',100);
+        await api('theory_finish',{fileId});published=true;form.reset();syncTheoryFileSelection();
+        theoryUploadStatus('Đã đăng tài liệu.',100);showToast('Đã đăng tài liệu theo cấp đai.');
         await loadTheoryAdmin();
       }catch(err){
-        // Do not delete after a potentially successful publish whose response was lost.
-        if(fileId&&!published&&currentSession?.id===session){try{await api('theory_cancel',{fileId});}catch{}}
-        progress.textContent='Không xác nhận được lượt đăng. Tải lại danh sách để kiểm tra.';showToast(err.message,'error');if(err.status===401)clearLocalSession();
-      }finally{setBusy(false);}
+        task.phase='cleanup';cancelButton.disabled=true;
+        let removed=!beginAttempted;
+        // A lost finish response may mean publication succeeded: theory_cancel refuses published files.
+        if(fileId&&!published&&currentSession?.id===task.session){
+          try{await api('theory_cancel',{fileId});removed=true;}catch(cleanupError){if(cleanupError.status===404)removed=true;}
+        }
+        if(task.cancelRequested){
+          clearSelectedTheoryFile();
+          if(removed){theoryUploadStatus('Đã hủy tải lên và xóa tệp.',0);showToast('Đã hủy tải lên.');}
+          else{theoryUploadStatus('Đã dừng tải lên nhưng chưa xác nhận xóa phần tệp trên máy chủ. Tệp tải dở không hiện cho môn sinh.',0);showToast('Chưa xác nhận xóa trên máy chủ. Vui lòng kiểm tra kết nối.','warning');}
+        }else{
+          theoryUploadStatus('Không xác nhận được lượt đăng. Tải lại danh sách để kiểm tra.',0);showToast(err.message,'error');
+        }
+        if(err.status===401)clearLocalSession();
+      }finally{
+        theoryUploadTask=null;if(dialog.open)dialog.close();setBusy(false);syncTheoryFileSelection();
+      }
     }
     async function downloadTheoryFile(file,studentId,button){
       if(busy||!currentSession)return;
@@ -563,8 +637,15 @@ const THEME_KEY='vvn_theme_v6';
       finally{anchor?.remove();if(url)setTimeout(()=>URL.revokeObjectURL(url),30000);if(button)button.textContent=original;setBusy(false);}
     }
     async function deleteTheoryFile(file){
-      if(!guard('admin')||busy||!confirm('Xóa tài liệu “'+file.title+'”? Môn sinh sẽ không còn tải được.'))return;
-      setBusy(true);try{await api('theory_delete',{fileId:file.id});showToast('Đã xóa tài liệu.');await loadTheoryAdmin();}catch(e){showToast(e.message,'error');if(e.status===401)clearLocalSession();}finally{setBusy(false);}
+      if(!guard('admin')||busy||!confirm('Xóa vĩnh viễn tệp “'+file.title+'” khỏi kho tài liệu? Môn sinh sẽ không còn tải được. Thao tác không thể hoàn tác.'))return;
+      setBusy(true);
+      try{
+        await api('theory_delete',{fileId:file.id});
+        theoryAdminFiles=theoryAdminFiles.filter(item=>item.id!==file.id);
+        updateTheoryOptions();renderTheoryAdminList();showToast('Đã xóa tệp khỏi kho tài liệu.');
+        await loadTheoryAdmin();
+      }catch(e){showToast(e.message,'error');if(e.status===401)clearLocalSession();else if(e.status===404)await loadTheoryAdmin();}
+      finally{setBusy(false);}
     }
     async function editTheoryFile(file){
       if(!guard('admin')||busy)return;
@@ -2461,7 +2542,7 @@ const THEME_KEY='vvn_theme_v6';
         try{const status=await api('status');if(!status.configured&&status.setupEnabled)document.getElementById('setupPanel').classList.remove('hidden');}catch{}
       }
       if(window.lucide)lucide.createIcons();
-      document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeStudentModal();if(!currentSession?.mustChange)closeChangeStudentPwdModal();closeReceiptModal();closeStaffReset();}});
+      document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(document.getElementById('theoryUploadDialog')?.open)return;closeStudentModal();if(!currentSession?.mustChange)closeChangeStudentPwdModal();closeReceiptModal();closeStaffReset();}});
       // Text-only labels for controls missing a connected label.
       document.querySelectorAll('input:not([aria-label]),select:not([aria-label])').forEach(el=>{if(!el.id||el.type==='hidden')return;const label=el.parentElement.querySelector('label');if(label&&!label.htmlFor)label.htmlFor=el.id;else if(!label)el.setAttribute('aria-label',el.placeholder||el.id);});
     });

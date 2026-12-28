@@ -86,31 +86,41 @@ export async function handle(req){
       });return json(200,result.v,sessionCookie(result.t,req));
     }
     if(action==='login'){
-      const role=roleOf(b.role);
+      // 'family' is accepted only as a login routing choice, never a stored role.
+      const requested=b.role==='family'?'family':roleOf(b.role);
       await throttle('login-ip:'+ipKey(req),40);
-      // Student code remains the primary identifier; phone is a secondary alias only when unique.
       const raw=typeof b.username==='string'?b.username.trim():'';
-      const phone=(role==='student'||role==='parent')?normalizePhone(raw):'';
-      const username=role==='parent'?(phone||'invalid-phone'):role==='student'?(phone||loginName(raw)):loginName(raw);
-      await throttle('login-user:'+role+':'+username,8);
-      const state=role==='student'?await findState(pool):null;
+      const phone=['student','parent','family'].includes(requested)?normalizePhone(raw):'';
+      const roles=requested==='family'?(phone?['student','parent']:['student']):[requested];
+      const state=roles.includes('student')?await findState(pool):null;
       const stByCode=state?.data.students.find(s=>s.studentCode.toLowerCase()===raw.toLowerCase());
       const matches=phone&&state?state.data.students.filter(s=>normalizePhone(s.personalPhone)===phone):[];
       const st=stByCode||(matches.length===1?matches[0]:null);
-      const {rows}=role==='student'?(st?await pool.query('select * from vovinam.accounts where student_id=$1 and role=\'student\' and active=true',[st.id]):{rows:[]}):await pool.query('select * from vovinam.accounts where login=$1 and role=$2 and active=true',[username,role]);
-      const a=rows[0];if(a)await throttle('login-account:'+a.id,8);const passwordMatch=await verifyPassword(b.password,a?.password_hash||DUMMY_HASH);
-      if(!a||!passwordMatch)fail(401,'Tài khoản hoặc mật khẩu không chính xác.');
+      const authenticated=[];
+      // The automatic and explicit login paths use the same role/user/account limits.
+      // Always check the dummy hash when a candidate is absent, and do not return the first match.
+      for(const role of roles){
+        const username=role==='parent'?(phone||'invalid-phone'):role==='student'?(phone||loginName(raw)):loginName(raw);
+        await throttle('login-user:'+role+':'+username,8);
+        const {rows}=role==='student'?(st?await pool.query("select * from vovinam.accounts where student_id=$1 and role='student' and active=true",[st.id]):{rows:[]}):await pool.query('select * from vovinam.accounts where login=$1 and role=$2 and active=true',[username,role]);
+        const a=rows[0];if(a)await throttle('login-account:'+a.id,8);
+        const passwordMatch=await verifyPassword(b.password,a?.password_hash||DUMMY_HASH);
+        if(a&&passwordMatch)authenticated.push({a,role,username});
+      }
+      if(!authenticated.length)fail(401,'Tài khoản hoặc mật khẩu không chính xác.');
+      if(authenticated.length>1)fail(409,'Thông tin đăng nhập trùng khớp cả hai loại tài khoản. Hãy chọn Môn sinh hoặc Phụ huynh tại mục Loại tài khoản và đăng nhập lại.');
+      const {a,role,username}=authenticated[0];
       const result=await transaction(async c=>{
         const v=(await c.query('select * from vovinam.accounts where id=$1 and active=true for update',[a.id])).rows[0];
-        if(!v||v.password_hash!==a.password_hash)fail(401,'Vui lòng đăng nhập lại.');
+        if(!v||v.role!==role||v.password_hash!==a.password_hash)fail(401,'Vui lòng đăng nhập lại.');
         if(role==='student'){
           const current=await findState(c);
           const exact=current.data.students.find(s=>s.studentCode.toLowerCase()===raw.toLowerCase());
           const alias=phone?current.data.students.filter(s=>normalizePhone(s.personalPhone)===phone):[];
           if((exact||(alias.length===1?alias[0]:null))?.id!==v.student_id)fail(401,'Vui lòng đăng nhập lại.');
-        }
+        }else if(v.login!==username)fail(401,'Vui lòng đăng nhập lại.');
         await c.query('delete from vovinam.sessions where expires_at<=now()');
-        await c.query('delete from vovinam.rate_limits where window_at<now()-interval \'1 day\'');
+        await c.query("delete from vovinam.rate_limits where window_at<now()-interval '1 day'");
         await audit(c,v,'login');return {t:await createSession(c,v),v:await snapshot(c,v)};
       });return json(200,result.v,sessionCookie(result.t,req));
     }

@@ -222,7 +222,7 @@ const THEME_KEY='vvn_theme_v6';
         .trim();
     }
 
-    function validPassword(p){return typeof p==="string"&&p.length>=12&&p.length<=128;}
+    function validPassword(p){return typeof p==="string"&&p.length>=8&&p.length<=128;}
 
     function studentHasAccount(id){return appData.studentAccounts.some(x=>x.studentId===id);}
 
@@ -309,6 +309,16 @@ const THEME_KEY='vvn_theme_v6';
     // ==========================================
     // AUTHENTICATION & NAVIGATION
     // ==========================================
+    function configurePasswordMinimumUI(){
+      // Adjust existing HTML controls without replacing customized HTML, logo or metadata.
+      for(const id of ['setupPassword','adminPassInput','coachPassInput','stuPasswordInput','staffResetPwd','newStuPwd','confirmStuPwd','parentPasswordInput']){
+        const field=document.getElementById(id);if(!field)continue;
+        field.minLength=8;field.maxLength=128;
+        if(field.placeholder)field.placeholder=field.placeholder.replace(/12\s+ký tự/gi,'8 ký tự');
+        const label=field.parentElement?.querySelector('label');
+        if(label)for(const node of label.childNodes)if(node.nodeType===3)node.textContent=node.textContent.replace(/12\s+ký tự/gi,'8 ký tự');
+      }
+    }
     function configureLoginFamilyUI(){
       const studentTab=document.getElementById('loginTabStudent'),group=studentTab?.parentElement;
       if(group&&!document.getElementById('loginTabParent')){
@@ -526,7 +536,7 @@ const THEME_KEY='vvn_theme_v6';
 
     async function saveStudentOwnPassword(){
       const err=document.getElementById('studentPwdError'),oldPassword=document.getElementById('oldStuPwd').value,newPassword=document.getElementById('newStuPwd').value,confirm=document.getElementById('confirmStuPwd').value;
-      if(!validPassword(newPassword)||newPassword!==confirm){err.textContent='Mật khẩu mới từ 12 ký tự và xác nhận phải khớp.';err.classList.remove('hidden');return;}
+      if(!validPassword(newPassword)||newPassword!==confirm){err.textContent='Mật khẩu mới từ 8 ký tự và xác nhận phải khớp.';err.classList.remove('hidden');return;}
       const btn=document.querySelector('#studentPwdModal button[onclick="saveStudentOwnPassword()"]');btn.disabled=true;
       try{const result=await api('password',{oldPassword,newPassword});document.getElementById('studentPwdModal').classList.add('hidden');['oldStuPwd','newStuPwd','confirmStuPwd'].forEach(x=>document.getElementById(x).value='');showSession(result);showToast('Đã đổi mật khẩu.');}catch(e){err.textContent=e.message;err.classList.remove('hidden');}finally{btn.disabled=false;}
     }
@@ -1339,7 +1349,7 @@ const THEME_KEY='vvn_theme_v6';
       if(appData.students.some(x=>x.id!==id&&normalizeVN(x.studentCode)===normalizeVN(obj.studentCode))) return showToast('Mã môn sinh đã tồn tại.', 'error');
       if(obj.discount>obj.baseFee) return showToast('Miễn giảm không được vượt học phí gốc.', 'error');
       const password=document.getElementById('stuPasswordInput').value;
-      if(password&&!validPassword(password))return showToast('Mật khẩu tạm cần từ 12 ký tự.','error');
+      if(password&&!validPassword(password))return showToast('Mật khẩu tạm cần từ 8 ký tự.','error');
       if (id) {
         const idx = appData.students.findIndex(x => x.id === id);
         if (idx >= 0) appData.students[idx] = obj;
@@ -1951,7 +1961,7 @@ const THEME_KEY='vvn_theme_v6';
             <label class="block text-sm font-bold">SĐT phụ huynh<input type="tel" id="parentPhoneInput" required autocomplete="off" class="mt-1 w-full p-2 rounded-lg border border-slate-300 bg-white dark:bg-slate-900" placeholder="Nhập SĐT trong hồ sơ môn sinh"></label>
             <label class="block text-sm font-bold">Tên phụ huynh<input id="parentNameInput" required maxlength="160" autocomplete="off" class="mt-1 w-full p-2 rounded-lg border border-slate-300 bg-white dark:bg-slate-900" placeholder="Họ tên phụ huynh"></label>
           </div>
-          <div id="parentPasswordWrap"><label for="parentPasswordInput" class="block text-sm font-bold">Mật khẩu tạm</label><div class="flex gap-2 mt-1"><input id="parentPasswordInput" type="password" minlength="12" maxlength="128" required autocomplete="new-password" class="min-w-0 flex-1 p-2 rounded-lg border border-slate-300 bg-white dark:bg-slate-900" placeholder="Tối thiểu 12 ký tự"><button type="button" id="parentGeneratePassword" class="px-3 py-2 rounded-lg font-bold text-xs bg-slate-100 text-slate-700">Tạo mã tạm</button></div></div>
+          <div id="parentPasswordWrap"><label for="parentPasswordInput" class="block text-sm font-bold">Mật khẩu tạm</label><div class="flex gap-2 mt-1"><input id="parentPasswordInput" type="password" minlength="8" maxlength="128" required autocomplete="new-password" class="min-w-0 flex-1 p-2 rounded-lg border border-slate-300 bg-white dark:bg-slate-900" placeholder="Tối thiểu 8 ký tự"><button type="button" id="parentGeneratePassword" class="px-3 py-2 rounded-lg font-bold text-xs bg-slate-100 text-slate-700">Tạo mã tạm</button></div></div>
           <p class="text-xs text-slate-500">Xác minh phụ huynh trước khi cấp tài khoản. Chỉ chọn những môn sinh thuộc gia đình, có đúng SĐT phụ huynh đã đăng ký.</p>
           <div id="parentCandidates" class="max-h-56 overflow-y-auto p-3 rounded-xl bg-slate-50 dark:bg-slate-900 space-y-2"></div>
           <div class="flex flex-wrap gap-2"><button type="submit" id="parentSaveBtn" class="px-4 py-2 rounded-lg bg-vvnBlue text-vvnYellow font-bold">Cấp tài khoản phụ huynh</button><button type="button" id="parentCancelEdit" class="hidden px-4 py-2 rounded-lg bg-slate-100 text-slate-700 font-bold">Hủy chỉnh sửa</button></div>
@@ -2009,7 +2019,7 @@ const THEME_KEY='vvn_theme_v6';
     async function saveParentAccount(e){
       e.preventDefault();if(!guard('admin')||busy)return;
       const username=normalizeMobile(document.getElementById('parentPhoneInput').value),name=document.getElementById('parentNameInput').value.trim(),password=document.getElementById('parentPasswordInput').value,studentIds=selectedParentIds();
-      if(!username||!name||!studentIds.length||!parentEditingPhone&&!validPassword(password))return showToast('Nhập đúng SĐT, họ tên, chọn ít nhất một môn sinh và mật khẩu tạm từ 12 ký tự.','warning');
+      if(!username||!name||!studentIds.length||!parentEditingPhone&&!validPassword(password))return showToast('Nhập đúng SĐT, họ tên, chọn ít nhất một môn sinh và mật khẩu tạm từ 8 ký tự.','warning');
       if(!confirm('Xác nhận bạn đã kiểm tra đúng phụ huynh và '+studentIds.length+' môn sinh được liên kết?'))return;
       setBusy(true);
       try{acceptSnapshot(await api(parentEditingPhone?'parent_links':'parent_create',{username,name,password:parentEditingPhone?undefined:password,studentIds}));resetParentForm();renderSettings();showToast('Đã lưu tài khoản phụ huynh.');}
@@ -2047,7 +2057,7 @@ const THEME_KEY='vvn_theme_v6';
     async function addAdminAccount(e){
       e.preventDefault();if(!guard('admin')||busy)return;
       const username=document.getElementById('adminUserInput').value.trim(),password=document.getElementById('adminPassInput').value;
-      if(!validPassword(password))return showToast('Cần mật khẩu tạm ít nhất 12 ký tự.','warning');
+      if(!validPassword(password))return showToast('Cần mật khẩu tạm ít nhất 8 ký tự.','warning');
       setBusy(true);
       try{acceptSnapshot(await api('account_create',{role:'admin',username,password}));document.getElementById('adminUserInput').value='';document.getElementById('adminPassInput').value='';renderSettings();showToast('Đã cấp tài khoản Admin.');}catch(e){showToast(e.message,'error');}finally{setBusy(false);}
     }
@@ -2064,7 +2074,7 @@ const THEME_KEY='vvn_theme_v6';
     async function saveStaffReset(e){
       e.preventDefault();if(!guard('admin')||busy)return;
       const role=document.getElementById('staffResetRole').value,username=document.getElementById('staffResetAccount').value,password=document.getElementById('staffResetPwd').value;
-      if(!validPassword(password))return showToast('Mật khẩu tạm từ 12 ký tự.','warning');
+      if(!validPassword(password))return showToast('Mật khẩu tạm từ 8 ký tự.','warning');
       setBusy(true);try{acceptSnapshot(await api('account_reset',{role,username,password}));document.getElementById('staffResetPwd').value='';document.getElementById('staffResetModal').classList.add('hidden');renderSettings();showToast('Đã cấp lại mật khẩu và thu hồi phiên đăng nhập cũ.');}catch(e){showToast(e.message,'error');}finally{setBusy(false);}
     }
 
@@ -2125,7 +2135,7 @@ const THEME_KEY='vvn_theme_v6';
     async function addCoachAccount(e){
       e.preventDefault();if(!guard('admin')||busy)return;
       const username=document.getElementById('coachEmailInput').value.trim(),password=document.getElementById('coachPassInput').value,club=document.getElementById('coachClubInput').value;
-      if(!validPassword(password)||!club)return showToast('Chọn CLB và mật khẩu tạm từ 12 ký tự.','warning');
+      if(!validPassword(password)||!club)return showToast('Chọn CLB và mật khẩu tạm từ 8 ký tự.','warning');
       setBusy(true);
       try{acceptSnapshot(await api('account_create',{role:'coach',username,password,clubs:[club]}));document.getElementById('coachEmailInput').value='';document.getElementById('coachPassInput').value='';renderSettings();showToast('Đã cấp tài khoản HLV.');}catch(e){showToast(e.message,'error');}finally{setBusy(false);}
     }
@@ -2228,6 +2238,7 @@ const THEME_KEY='vvn_theme_v6';
       configureStudentExcelUI();
       configureLeaveUI();
       configureLoginFamilyUI();
+      configurePasswordMinimumUI();
       configureClubLogoUI();
       configureExcusedAttendanceUI();
       configureStudentSelectionUI();

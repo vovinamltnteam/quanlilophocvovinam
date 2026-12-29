@@ -25,7 +25,7 @@ const dateValid=v=>{if(typeof v!=='string'||!/^20\d{2}-\d{2}-\d{2}$/.test(v))ret
 const optionalDate=v=>{if(v==null||v==='')return '';if(!dateValid(v)&&!(typeof v==='string'&&/^19\d{2}-\d{2}-\d{2}$/.test(v)&&!isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v))fail('Ngày không hợp lệ.');return v;};
 const num=(v,max=1e9)=>{if(v==null||v==='')return 0;if(typeof v!=='number'&&!/^\d+$/.test(String(v)))fail('Số không hợp lệ.');v=Number(v);if(!Number.isSafeInteger(v)||v<0||v>max)fail('Số tiền hoặc số lượng không hợp lệ.');return v;};
 const image=v=>{v=clean(v,650000);if(v&&!/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v))fail('Ảnh không hợp lệ.');return v;};
-export const emptyState=()=>({students:[],attendance:{},tuition:{},ledger:[],logo:'',logoScale:100,bankInfo:{bankName:'',accountNo:'',accountHolder:'',qrImage:'',qrScale:100,qrFit:'contain',showQr:false}});
+export const emptyState=()=>({students:[],attendance:{},tuition:{},coachPayroll:{},ledger:[],logo:'',logoScale:100,bankInfo:{bankName:'',accountNo:'',accountHolder:'',qrImage:'',qrScale:100,qrFit:'contain',showQr:false}});
 function unique(list,field){if(new Set(list.map(v=>String(v[field]).toLowerCase())).size!==list.length)fail('Dữ liệu trùng mã hoặc định danh.');}
 export function dateVN(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
 // Complete valid birth dates only: never infer a day/month from a birth year.
@@ -58,6 +58,70 @@ function checkInactiveAttendance(before,after,st,month){
       throw new AppError(403,'Không được thay đổi điểm danh trong ngày môn sinh nghỉ.');
   }
 }
+// Coach payroll is independent of pupil attendance. Only admins can write it.
+// A confirmed payroll row generates one immutable, linked expense in the ledger.
+export function coachPayTotals(row){
+  const sessions=Object.values(row.days||{}).reduce((n,count)=>n+count,0);
+  const workPay=sessions*row.rate,total=workPay+row.bonus;
+  return {sessions,workPay,total};
+}
+function normalizeCoachPayroll(raw){
+  const input=obj(raw??{}),out=Object.create(null),ids=new Set(),today=dateVN();
+  if(Object.keys(input).length>240)fail('Quá nhiều tháng chấm công HLV.');
+  let totalRows=0;
+  for(const [month,rows] of Object.entries(input)){
+    if(!monthValid(month))fail('Tháng chấm công HLV không hợp lệ.');
+    const names=new Set();
+    out[month]=arr(rows,500).map(rawRow=>{
+      obj(rawRow);if(++totalRows>10000)fail('Quá nhiều bảng chấm công HLV.');
+      const id=safeKey(rawRow.id);
+      if(id.length>80||ids.has(id.toLowerCase()))fail('Mã chấm công HLV bị trùng hoặc không hợp lệ.');
+      ids.add(id.toLowerCase());
+      const name=clean(rawRow.name,160,true),club=clean(rawRow.club,150);
+      const key=JSON.stringify([name,club].map(v=>v.normalize('NFC').toLocaleLowerCase('vi-VN')));
+      if(names.has(key))fail('Trùng HLV và CLB trong tháng chấm công.');names.add(key);
+      const days=Object.create(null),submitted=obj(rawRow.days??{});
+      for(const day of Object.keys(submitted).sort()){
+        if(!dateValid(day)||day.slice(0,7)!==month||day>today)fail('Ngày chấm công HLV không hợp lệ hoặc ở tương lai.');
+        const n=num(submitted[day],20);if(n)days[day]=n;
+      }
+      const rate=num(rawRow.rate),bonus=num(rawRow.bonus),paidDate=optionalDate(rawRow.paidDate);
+      const row={id,name,club,days,rate,bonus,paidDate};
+      const {total}=coachPayTotals(row);
+      if(!Number.isSafeInteger(total)||total>1e12)fail('Tổng chi HLV vượt giới hạn.');
+      if(paidDate&&(!dateValid(paidDate)||paidDate>today||total<=0||Object.keys(days).some(day=>day>paidDate)))
+        fail('Ngày chi HLV không hợp lệ; phải từ ngày dạy cuối cùng đến hôm nay, có số tiền dương.');
+      return row;
+    });
+  }
+  return out;
+}
+function coachLedgerItems(payroll){
+  const result=[];
+  for(const [month,rows] of Object.entries(payroll)){
+    for(const row of rows){
+      if(!row.paidDate)continue;
+      const {sessions,total}=coachPayTotals(row);
+      const note='Thù lao HLV '+row.name+(row.club?' · '+row.club:'')+' · Tháng '+month+' · '+sessions+' buổi × '+row.rate+' đ + chuyên cần '+row.bonus+' đ';
+      result.push({id:'coach_pay_'+row.id,date:row.paidDate,category:'coach_pay',note,qty:1,price:total,amount:total});
+    }
+  }
+  return result;
+}
+function protectConfirmedCoachPay(oldPayroll,newPayroll){
+  const old=normalizeCoachPayroll(oldPayroll);
+  for(const [month,rows] of Object.entries(old)){
+    for(const oldRow of rows){
+      const next=newPayroll[month]?.find(row=>row.id===oldRow.id);
+      if(!oldRow.paidDate){if(!next&&coachPayTotals(oldRow).sessions)fail('Không được xóa dòng HLV có chấm công. Xóa các buổi trước.');continue;}
+      if(!next)fail('Không được xóa khoản HLV đã xác nhận chi. Hủy xác nhận trước.');
+      const {paidDate:oldDate,...previous}=oldRow,{paidDate:newDate,...current}=next;
+      if(JSON.stringify(previous)!==JSON.stringify(current)||newDate&&newDate!==oldDate)
+        fail('Khoản HLV đã chi bị khóa. Hủy xác nhận chi trước khi điều chỉnh.');
+    }
+  }
+}
+
 export function normalizeState(raw) {
   raw=obj(raw);
   const students=arr(raw.students,10000).map(s=>{
@@ -94,13 +158,19 @@ export function normalizeState(raw) {
     }
   };
   normalizeMonths('attendance',raw.attendance,attendance);normalizeMonths('tuition',raw.tuition,tuition);
-  const ledger=arr(raw.ledger,25000).map(l=>{
+  const coachPayroll=normalizeCoachPayroll(raw.coachPayroll);
+  // Never trust a client-supplied expense from payroll; rebuild from confirmed rows.
+  const ledger=arr(raw.ledger,25000).filter(l=>{
+    obj(l);if(l.category==='coach_pay')return false;
+    if(typeof l.id==='string'&&l.id.startsWith('coach_pay_'))fail('Mã giao dịch dành riêng cho chi HLV.');
+    return true;
+  }).map(l=>{
     obj(l);const qty=num(l.qty,1e5),price=num(l.price),amount=qty*price;
     if(!dateValid(l.date)||qty<1||price<1||!Number.isSafeInteger(amount)||amount>1e12||!['gear_sale','gear_buy','gear_cost','other_in','other_out'].includes(l.category))fail('Giao dịch sổ quỹ không hợp lệ.');
     return {id:safeKey(l.id),date:l.date,category:l.category,note:clean(l.note,500,true),qty,price,amount};
-  });unique(ledger,'id');
+  });ledger.push(...coachLedgerItems(coachPayroll));if(ledger.length>25000)fail('Sổ quỹ vượt giới hạn giao dịch.');unique(ledger,'id');
   const b=obj(raw.bankInfo??{}),scale=v=>Math.min(200,Math.max(50,num(v??100,200)));
-  return {students,attendance,tuition,ledger,logo:image(raw.logo),logoScale:scale(raw.logoScale),bankInfo:{bankName:clean(b.bankName,100),accountNo:clean(b.accountNo,50),accountHolder:clean(b.accountHolder,150),qrImage:image(b.qrImage),qrScale:scale(b.qrScale),qrFit:b.qrFit==='cover'?'cover':'contain',showQr:b.showQr===true}};
+  return {students,attendance,tuition,coachPayroll,ledger,logo:image(raw.logo),logoScale:scale(raw.logoScale),bankInfo:{bankName:clean(b.bankName,100),accountNo:clean(b.accountNo,50),accountHolder:clean(b.accountHolder,150),qrImage:image(b.qrImage),qrScale:scale(b.qrScale),qrFit:b.qrFit==='cover'?'cover':'contain',showQr:b.showQr===true}};
 }
 export function publicAccount(a,st){return {id:a.id,role:a.role,email:a.login,name:st?.name||a.display_name,clubs:a.clubs||[],studentId:a.student_id||null,mustChange:a.must_change};}
 export function scopedState(data,actor,accounts=[]){
@@ -140,7 +210,10 @@ export function mergeCoach(data,actor,submitted){
   return normalizeState(out);
 }
 export function applyAdmin(old,raw){
+  obj(raw);
+  if(!Object.hasOwn(raw,'coachPayroll'))raw={...raw,coachPayroll:old.coachPayroll??{}};
   const data=normalizeState(raw);
+  protectConfirmedCoachPay(old.coachPayroll,data.coachPayroll);
   // Preserve historical student IDs. Archiving a pupil is done via status, not destructive deletion.
   const ids=new Set(data.students.map(s=>s.id));if(old.students.some(s=>!ids.has(s.id)))fail('Không được xóa hồ sơ. Hãy chuyển trạng thái Nghỉ học.');
   const today=dateVN(), prior=new Map(old.students.map(s=>[s.id,s])),provided=new Map(raw.students.map(s=>[s.id,s]));

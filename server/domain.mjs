@@ -277,3 +277,40 @@ export function applyAdmin(old,raw){
   }
   return data;
 }
+
+// Explicit replacement is separate from the ordinary save/delete paths: every
+// imported student gets a new internal identity, even when their public code is reused.
+export function replaceStudentDataset(old, mode, submittedStudents, submittedFees, newId) {
+  if(!['empty','replace'].includes(mode))fail('Chế độ reset không hợp lệ.');
+  const list=arr(submittedStudents,10000),fees=arr(submittedFees,10000);
+  if(mode==='empty'&&(list.length||fees.length)||mode==='replace'&&!list.length)
+    fail('Reset trống không nhận dữ liệu; nhập lại phải có ít nhất một môn sinh.');
+  const pupils=list.map(s=>{
+    obj(s);
+    return {...s,id:newId(),statusHistory:[]};
+  });
+  const normalized=normalizeState({...emptyState(),students:pupils});
+  const byCode=new Map(normalized.students.map(s=>[s.studentCode.toLowerCase(),s]));
+  const tuition=Object.create(null),seen=new Set();
+  for(const f of fees){
+    obj(f);
+    const code=clean(f.studentCode,80,true),st=byCode.get(code.toLowerCase());
+    if(!st)fail('Học phí có mã môn sinh không có trong file hồ sơ.');
+    if(!monthValid(f.month)||st.enrollmentDate&&f.month<st.enrollmentDate.slice(0,7))
+      fail('Tháng học phí không hợp lệ hoặc trước tháng vào học.');
+    const key=st.id+'|'+f.month;if(seen.has(key))fail('Trùng mã môn sinh và tháng học phí.');seen.add(key);
+    if(typeof f.paid!=='boolean')fail('Trạng thái học phí không hợp lệ.');
+    if(f.baseFee==null||f.discount==null||f.amount==null)fail('Thiếu số tiền học phí.');
+    const baseFee=num(f.baseFee),discount=num(f.discount),amount=num(f.amount);
+    if(discount>baseFee||amount!==baseFee-discount)fail('Số tiền học phí không khớp với học phí gốc trừ miễn giảm.');
+    const paidAt=f.paid?f.paidAt:'';
+    if(f.paid&&(!dateValid(paidAt)||paidAt>dateVN()||amount<=0)||!f.paid&&f.paidAt)
+      fail('Ngày đóng hoặc số tiền đã thu không hợp lệ.');
+    tuition[f.month]??=Object.create(null);
+    tuition[f.month][st.id]={paid:f.paid,paidAt,baseFee,discount,amount};
+  }
+  const checked=normalizeState({...emptyState(),students:normalized.students,tuition});
+  // Never take the ledger, settings, coach payroll, or other non-student fields
+  // from the client. Preserve their original records exactly.
+  return {...structuredClone(old),students:checked.students,attendance:{},tuition:checked.tuition};
+}

@@ -62,8 +62,8 @@ export function normalizeState(raw) {
   raw=obj(raw);
   const students=arr(raw.students,10000).map(s=>{
     obj(s);
-    const st={id:safeKey(s.id),studentCode:clean(s.studentCode,80,true),name:clean(s.name,160,true),dob:optionalDate(s.dob),birthYear:clean(s.birthYear,4),gender:clean(s.gender,30),phone:clean(s.phone,30),personalPhone:clean(s.personalPhone,30),cccd:clean(s.cccd,30),zaloPhone:clean(s.zaloPhone,200),address:clean(s.address,500),clb:clean(s.clb,150,true),belt:clean(s.belt,80,true),baseFee:num(s.baseFee),discount:num(s.discount),examBatch:clean(s.examBatch,120),beltDate:optionalDate(s.beltDate),status:clean(s.status,30,true),statusHistory:normalizeStatusHistory(s.statusHistory)};
-    loginName(st.studentCode);if(st.birthYear&&(!/^(19|20)\d{2}$/.test(st.birthYear)||st.birthYear>dateVN().slice(0,4)||st.dob))fail('Năm sinh không hợp lệ.');if(!['Đang học','Nghỉ học'].includes(st.status)||st.discount>st.baseFee||st.dob&&st.dob>dateVN()||st.beltDate&&st.beltDate>dateVN())fail('Hồ sơ môn sinh hoặc mức phí không hợp lệ.');return st;
+    const st={id:safeKey(s.id),studentCode:clean(s.studentCode,80,true),name:clean(s.name,160,true),dob:optionalDate(s.dob),enrollmentDate:optionalDate(s.enrollmentDate),birthYear:clean(s.birthYear,4),gender:clean(s.gender,30),phone:clean(s.phone,30),personalPhone:clean(s.personalPhone,30),cccd:clean(s.cccd,30),zaloPhone:clean(s.zaloPhone,200),address:clean(s.address,500),clb:clean(s.clb,150,true),belt:clean(s.belt,80,true),baseFee:num(s.baseFee),discount:num(s.discount),examBatch:clean(s.examBatch,120),beltDate:optionalDate(s.beltDate),status:clean(s.status,30,true),statusHistory:normalizeStatusHistory(s.statusHistory)};
+    loginName(st.studentCode);if(st.enrollmentDate&&st.enrollmentDate>dateVN())fail('Ngày vào học không được sau ngày hiện tại.');if(st.birthYear&&(!/^(19|20)\d{2}$/.test(st.birthYear)||st.birthYear>dateVN().slice(0,4)||st.dob))fail('Năm sinh không hợp lệ.');if(!['Đang học','Nghỉ học'].includes(st.status)||st.discount>st.baseFee||st.dob&&st.dob>dateVN()||st.beltDate&&st.beltDate>dateVN())fail('Hồ sơ môn sinh hoặc mức phí không hợp lệ.');return st;
   });
   unique(students,'id');unique(students,'studentCode');const ids=new Set(students.map(s=>s.id));
   const attendance=Object.create(null),tuition=Object.create(null);
@@ -112,7 +112,7 @@ export function scopedState(data,actor,accounts=[]){
   const selected=data.students.filter(s=>isCoach?(actor.clubs||[]).includes(s.clb):actor.role==='parent'?parentCanView(actor,s):actor.role==='student'&&s.id===actor.student_id);
   const ids=new Set(selected.map(s=>s.id));
   const only=(source)=>Object.fromEntries(Object.entries(source||{}).map(([m,rows])=>[m,Object.fromEntries(Object.entries(rows).filter(([id])=>ids.has(id)))]));
-  const students=selected.map(s=>isCoach?{id:s.id,studentCode:s.studentCode,name:s.name,clb:s.clb,belt:s.belt,status:s.status,statusHistory:(s.statusHistory||[]).map(({date,status})=>({date,status}))}:{id:s.id,studentCode:s.studentCode,name:s.name,clb:s.clb,belt:s.belt,status:s.status,statusHistory:(s.statusHistory||[]).map(({date,status})=>({date,status})),baseFee:s.baseFee,discount:s.discount});
+  const students=selected.map(s=>isCoach?{id:s.id,studentCode:s.studentCode,name:s.name,clb:s.clb,belt:s.belt,enrollmentDate:s.enrollmentDate||'',status:s.status,statusHistory:(s.statusHistory||[]).map(({date,status})=>({date,status}))}:{id:s.id,studentCode:s.studentCode,name:s.name,clb:s.clb,belt:s.belt,enrollmentDate:s.enrollmentDate||'',status:s.status,statusHistory:(s.statusHistory||[]).map(({date,status})=>({date,status})),baseFee:s.baseFee,discount:s.discount});
   return {...emptyState(),students,attendance:only(data.attendance),tuition:isCoach?{}:only(data.tuition),bankInfo:isCoach?emptyState().bankInfo:data.bankInfo,logo:data.logo,logoScale:data.logoScale};
 }
 export function mergeCoach(data,actor,submitted){
@@ -158,6 +158,7 @@ export function applyAdmin(old,raw){
     }
     // Old clients must not silently drop an existing schedule.
     const supplied=provided.get(st.id);
+    if(!Object.hasOwn(supplied,'enrollmentDate'))st.enrollmentDate=was.enrollmentDate||'';
     if((was.statusHistory||[]).length&&!Array.isArray(supplied.statusHistory))
       fail('Vui lòng tải lại trang để cập nhật lịch sử trạng thái.');
     for(const m of new Set([...Object.keys(old.attendance),...Object.keys(data.attendance)]))

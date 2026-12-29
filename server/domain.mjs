@@ -258,5 +258,22 @@ export function applyAdmin(old,raw){
     for(const m of new Set([...Object.keys(old.attendance),...Object.keys(data.attendance)]))
       checkInactiveAttendance(old.attendance[m]?.[st.id],data.attendance[m]?.[st.id],st,m);
   }
+  // Enrollment is a monthly eligibility boundary. Do not erase legacy receipts
+  // when an admin corrects an enrollment date, but forbid new charges/payments.
+  const studentsById=new Map(data.students.map(s=>[s.id,s]));
+  for(const month of new Set([...Object.keys(old.tuition||{}),...Object.keys(data.tuition)])){
+    const before=old.tuition?.[month]||{},after=data.tuition[month]||{};
+    for(const id of new Set([...Object.keys(before),...Object.keys(after)])){
+      const st=studentsById.get(id);
+      if(!st?.enrollmentDate||month>=st.enrollmentDate.slice(0,7))continue;
+      const prev=before[id],next=after[id];
+      if(!next){if(prev?.paid)fail('Khoản đã thu trước tháng vào học phải được đối chiếu và hủy xác nhận trước khi xóa.');continue;}
+      if(!prev)fail('Không được lập học phí cho tháng trước ngày vào học.');
+      const oldStudent=prior.get(id)||st;
+      const baseFee=num(prev.baseFee??oldStudent.baseFee),discount=num(prev.discount??oldStudent.discount),amount=num(prev.amount??baseFee-discount);
+      if(next.baseFee!==baseFee||next.discount!==discount||next.amount!==amount||(!prev.paid&&next.paid))
+        fail('Không được lập hoặc thay đổi học phí cho tháng trước ngày vào học. Khoản cũ được giữ để đối chiếu.');
+    }
+  }
   return data;
 }

@@ -23,7 +23,7 @@ const THEME_KEY='vvn_theme_v6';
     function rememberLogin(role,username,enabled){
       try{if(enabled)localStorage.setItem(REMEMBER_LOGIN_KEY,JSON.stringify({role,username}));else localStorage.removeItem(REMEMBER_LOGIN_KEY);}catch{}
     }
-    const DEFAULT_DATA={logo:'',logoScale:100,bankInfo:{bankName:'',accountNo:'',accountHolder:'',qrImage:'',qrScale:100,qrFit:'contain',showQr:false},adminAccounts:[],coachAccounts:[],studentAccounts:[],parentAccounts:[],students:[],attendance:{},tuition:{},coachPayroll:{},ledger:[]};
+    const DEFAULT_DATA={logo:'',logoScale:100,bankInfo:{bankName:'',accountNo:'',accountHolder:'',qrImage:'',qrScale:100,qrFit:'contain',showQr:false},adminAccounts:[],coachAccounts:[],studentAccounts:[],parentAccounts:[],students:[],attendance:{},tuition:{},coachPayroll:{},coachAttendanceStats:null,ledger:[]};
     let revision=0, lastConfirmed=structuredClone(DEFAULT_DATA), busy=false;
     let appData=structuredClone(DEFAULT_DATA),currentSession=null,loginMode='admin',studentViewMode='table',attendanceSchedule='246',tuitionPillFilter='all',beltChartInstance=null,clbChartInstance=null,currentReceiptCtx=null;
     const selectedStudentIds=new Set();
@@ -185,7 +185,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     function showSession(result){acceptSnapshot(result);renderLogos();if(currentSession.mustChange)lockPasswordScreen();else enterApp();}
     function clearLocalSession(){
-      resetAttendanceQueue();
+      resetAttendanceQueue();setBulkDays('student',[]);attendanceStatsMonth='';
       document.getElementById('leaveDialog')?.close();
       const dateDialog=document.getElementById('tuitionDateDialog');if(dateDialog?.open)dateDialog.close();tuitionDateEdit=null;
       const coachDialog=document.getElementById('coachPayDialog');if(coachDialog?.open)coachDialog.close();coachPayDraft=null;resetCoachPayBulk();document.getElementById('coachPayrollSection')?.remove?.();
@@ -1975,6 +1975,117 @@ const THEME_KEY='vvn_theme_v6';
       if(save){save.disabled=!count||!!attendanceFlight||attendanceRecovering;save.textContent=attendanceError?'Thử lưu lại':'Lưu ngay';}
       if(discard){discard.disabled=!count||!!attendanceFlight||attendanceRecovering;discard.classList.toggle('hidden',!count);}
       if(global&&(pending||wasLocked))global.textContent=attendanceError?'Điểm danh chưa lưu':pending?'Đang đồng bộ điểm danh…':'Đã đồng bộ';
+      renderDailyAttendanceStats();
+    }
+    // The single-date input remains a quick choice; chips allow arbitrary multiple dates.
+    const bulkDateSets={student:new Set(),coach:new Set()};
+    const bulkDateInputId=scope=>scope==='coach'?'coachPayBulkDate':'attDaySelect';
+    function bulkDayOptions(scope){
+      const m=getCurrentMonth(),today=dateVN();
+      return scope==='coach'
+        ?coachPayCalendar(m).filter(d=>d.date<=today).map(d=>({key:d.date,label:d.label+' '+d.date.slice(8,10)+'/'+d.date.slice(5,7)}))
+        :getScheduleDatesForMonth(m,attendanceSchedule).filter(d=>d.key<=today).map(d=>({key:d.key,label:d.dayLabel+' '+d.dateLabel}));
+    }
+    function selectedBulkDays(scope){
+      const picked=bulkDateSets[scope],input=document.getElementById(bulkDateInputId(scope));
+      return picked.size?[...picked].sort():input?.value?[input.value]:[];
+    }
+    function validBulkDays(scope,days){
+      const valid=new Set(bulkDayOptions(scope).map(d=>d.key));
+      return days.length>0&&days.every(d=>valid.has(d));
+    }
+    function setBulkDays(scope,days){
+      const set=bulkDateSets[scope];set.clear();for(const d of days)set.add(d);
+      const input=document.getElementById(bulkDateInputId(scope));
+      if(input)input.value=set.size===1?[...set][0]:'';
+    }
+    function bulkDateControls(scope){
+      return `<div id="${scope}BulkDates" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2 space-y-2">
+        <div class="flex flex-wrap gap-2 justify-between items-center"><strong id="${scope}BulkDateCount" class="text-xs text-vvnBlue dark:text-vvnYellow" aria-live="polite">Chọn nhiều ngày</strong><div class="flex gap-2"><button type="button" onclick="selectBulkDates('${scope}',true)" class="px-2 py-1 rounded-md bg-blue-50 dark:bg-slate-700 text-blue-700 dark:text-blue-200 text-xs font-bold">Chọn tất cả ngày</button><button type="button" onclick="selectBulkDates('${scope}',false)" class="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-700 text-xs font-bold">Bỏ chọn ngày</button></div></div>
+        <div id="${scope}BulkDateChips" class="flex gap-1.5 flex-wrap" role="group" aria-label="Chọn ngày điểm danh"></div></div>`;
+    }
+    function renderBulkDateControls(scope){
+      const options=bulkDayOptions(scope),valid=new Set(options.map(d=>d.key)),raw=selectedBulkDays(scope),dates=raw.filter(d=>valid.has(d));
+      if(dates.length!==raw.length)setBulkDays(scope,dates);
+      const chosen=new Set(dates),box=document.getElementById(scope+'BulkDateChips'),label=document.getElementById(scope+'BulkDateCount');
+      if(label)label.textContent='Đã chọn '+dates.length+'/'+options.length+' ngày';
+      if(box)box.innerHTML=options.map(d=>`<button type="button" data-date="${d.key}" aria-pressed="${chosen.has(d.key)}" onclick="toggleBulkDate('${scope}','${d.key}')" class="px-2.5 py-2 rounded-lg text-xs font-bold border whitespace-nowrap ${chosen.has(d.key)?'bg-vvnBlue text-white border-vvnBlue dark:bg-blue-700':'bg-slate-50 text-slate-600 border-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:border-slate-600'}">${chosen.has(d.key)?'✓ ':''}${esc(d.label)}</button>`).join('')||'<span class="text-xs text-slate-500">Chưa có ngày có thể điểm danh trong tháng/lịch này.</span>';
+    }
+    function bulkDateSelectionAllowed(scope){
+      return scope==='coach'?allowed('admin')&&!busy:scope==='student'&&(allowed('admin')||allowed('coach'))&&(!busy||attendanceOwnsBusy)&&!attendanceRecovering;
+    }
+    function notifyBulkDateChange(scope){
+      renderBulkDateControls(scope);if(scope==='coach')updateCoachPayBulkUI();
+      else{
+        const days=selectedBulkDays('student'),input=document.getElementById('attendanceStatsDate');
+        if(input&&days.length===1){attendanceStatsMonth=getCurrentMonth();input.value=days[0];}
+        renderDailyAttendanceStats();
+      }
+    }
+    function singleBulkDateChanged(scope){
+      if(!bulkDateSelectionAllowed(scope))return;
+      bulkDateSets[scope].clear();notifyBulkDateChange(scope);
+    }
+    function toggleBulkDate(scope,day){
+      if(!bulkDateSelectionAllowed(scope)||!bulkDayOptions(scope).some(d=>d.key===day))return;
+      const chosen=new Set(selectedBulkDays(scope));
+      if(chosen.has(day))chosen.delete(day);else chosen.add(day);
+      setBulkDays(scope,chosen);notifyBulkDateChange(scope);
+    }
+    function selectBulkDates(scope,all){
+      if(!bulkDateSelectionAllowed(scope))return;
+      setBulkDays(scope,all?bulkDayOptions(scope).map(d=>d.key):[]);notifyBulkDateChange(scope);
+    }
+    function bulkDaysLabel(days){return days.map(d=>d.split('-').reverse().join('/')).join(', ');}
+    // Daily attendance summary follows the current month, CLB and selected day.
+    let attendanceStatsMonth='';
+    function coachDailyCount(day,club){
+      if(allowed('admin')){
+        const names=new Set(coachPayRows(day.slice(0,7)).filter(r=>(club==='all'||r.club===club)&&Number(r.days?.[day]||0)>0).map(r=>r.name.trim().normalize('NFC').toLocaleLowerCase('vi-VN')));
+        return names.size;
+      }
+      if(!allowed('coach')||!appData.coachAttendanceStats)return null;
+      const rec=appData.coachAttendanceStats[day.slice(0,7)]?.[day];
+      return club==='all'?(rec?.total||0):(rec?.clubs?.find(x=>x[0]===club)?.[1]||0);
+    }
+    function getDailyAttendanceStats(day){
+      const month=getCurrentMonth(),club=document.getElementById('attClbFilter')?.value||'all';
+      if(!coachPayDateOK(day)||day.slice(0,7)!==month||!allowed('admin')&&!allowed('coach'))return null;
+      const scheduled=getScheduleDatesForMonth(month,attendanceSchedule).some(d=>d.key===day);
+      const counts={present:0,absent:0,excused:0,holiday:0,unmarked:0,late:0,coaches:coachDailyCount(day,club),scheduled};
+      for(const st of getFilteredAttendanceStudents()){
+        if(!canAttend(st,day))continue;
+        const v=attendanceValue(st.id,day);
+        if(v==='C'||v==='T'){counts.present++;if(v==='T')counts.late++;}
+        else if(v==='V')counts.absent++;
+        else if(v==='P')counts.excused++;
+        else if(v==='L')counts.holiday++;
+        else if(scheduled&&(!st.enrollmentDate||st.enrollmentDate<=day))counts.unmarked++;
+      }
+      return counts;
+    }
+    function configureAttendanceStats(){
+      const panel=document.getElementById('tab-attendance');
+      if(!panel||document.getElementById('attendanceDailyStats'))return;
+      const box=document.createElement('section');box.id='attendanceDailyStats';
+      box.className='bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-3';
+      box.innerHTML=`<div class="flex flex-wrap gap-2 items-center justify-between"><h3 class="text-sm font-extrabold text-vvnBlue dark:text-vvnYellow">Thống kê điểm danh theo ngày</h3><label class="text-xs font-bold flex items-center gap-2">Ngày thống kê <input id="attendanceStatsDate" type="date" onchange="renderDailyAttendanceStats()" class="px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"></label></div><div id="attendanceStatsCards" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2"></div><p id="attendanceStatsNote" class="text-xs text-slate-500" role="status"></p>`;
+      (document.getElementById('attendanceSyncStatus')?.parentElement?.parentElement||panel.firstElementChild)?.after(box);
+      if(!box.parentElement)panel.appendChild(box);
+    }
+    function renderDailyAttendanceStats(){
+      const input=document.getElementById('attendanceStatsDate'),cards=document.getElementById('attendanceStatsCards'),note=document.getElementById('attendanceStatsNote');
+      if(!input||!cards)return;
+      const m=getCurrentMonth(),today=dateVN(),last=coachPayCalendar(m).at(-1)?.date||'',max=last<today?last:today,min=m+'-01';
+      if(attendanceStatsMonth!==m||!input.value||input.value.slice(0,7)!==m||!coachPayDateOK(input.value)){
+        attendanceStatsMonth=m;input.value=min<=max?max:'';
+      }
+      input.min=min;input.max=max;input.disabled=!last||min>max;
+      const stats=getDailyAttendanceStats(input.value);
+      if(!stats){cards.innerHTML='<p class="col-span-full text-xs text-slate-500">Chưa có ngày thống kê hợp lệ.</p>';if(note)note.textContent='';return;}
+      const items=[['Môn sinh đi học',stats.present,'text-emerald-600'],['Môn sinh vắng',stats.absent,'text-rose-600'],['Nghỉ có phép',stats.excused,'text-blue-600'],['Nghỉ lễ',stats.holiday,'text-purple-600'],['Chưa điểm danh',stats.unmarked,'text-slate-500'],['HLV đã chấm công',stats.coaches===null?'—':stats.coaches,'text-vvnBlue dark:text-vvnYellow']];
+      cards.innerHTML=items.map(([label,num,cls])=>`<div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 p-3"><p class="text-xs font-bold text-slate-500">${label}</p><p class="text-xl font-extrabold ${cls}">${num}</p></div>`).join('');
+      if(note)note.textContent='Đi học gồm cả '+stats.late+' môn sinh đi trễ. HLV được tính nếu đã chấm công ít nhất một buổi trong ngày. '+(!stats.scheduled?'Ngày không thuộc lịch đang chọn; chỉ đếm các ô đã ghi nhận. ':'')+(stats.coaches===null?'Chưa có số liệu HLV từ máy chủ. ':'')+(attendanceHasPending()?'Có điểm danh đang chờ đồng bộ.':'');
     }
     function configureExcusedAttendanceUI(){
       const label=document.getElementById('attMonthLabel');
@@ -1983,11 +2094,13 @@ const THEME_KEY='vvn_theme_v6';
       const daySelect=document.getElementById('attDaySelect'),actions=daySelect?.parentElement;
       if(actions&&!document.getElementById('attendanceBulkClear')){
         const mark=actions.querySelector("button[onclick=\"markAllAttendance('C')\"]");
-        if(mark){mark.textContent='Điểm danh đồng loạt (C)';mark.title='Có mặt đồng loạt cho buổi đã chọn';}
+        if(mark){mark.textContent='Điểm danh đồng loạt (C)';mark.title='Có mặt đồng loạt cho các ngày đã chọn';}
         const clear=document.createElement('button');clear.id='attendanceBulkClear';clear.type='button';
         clear.className='px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-200 text-xs font-bold';
         clear.textContent='Xóa điểm danh đồng loạt';clear.addEventListener('click',()=>markAllAttendance(''));
         if(mark)mark.after(clear);else actions.appendChild(clear);
+        const wrap=document.createElement('div');wrap.className='w-full';wrap.innerHTML=bulkDateControls('student');actions.appendChild(wrap);
+        daySelect.addEventListener('change',()=>singleBulkDateChanged('student'));
       }
       const panel=document.getElementById('tab-attendance');
       if(panel&&!document.getElementById('attendanceSyncStatus')){
@@ -1997,6 +2110,7 @@ const THEME_KEY='vvn_theme_v6';
         panel.firstElementChild?.after(box);
         updateAttendanceSyncUI();
       }
+      configureAttendanceStats();
     }
     function attendanceRate(s,sessions){
       let absent=0,total=0;
@@ -2013,7 +2127,7 @@ const THEME_KEY='vvn_theme_v6';
       const m=getCurrentMonth(),today=dateVN();
       document.getElementById('attMonthLabel').textContent=formatMonthDisplay(m);
       const sessions=getScheduleDatesForMonth(m,attendanceSchedule),filteredStudents=getFilteredAttendanceStudents();
-      const day=document.getElementById('attDaySelect');const prev=day.value;day.innerHTML='<option value="">Chọn buổi</option>'+sessions.filter(x=>x.key<=today).map(x=>`<option value="${x.key}">${x.dayLabel} ${x.dateLabel}</option>`).join('');day.value=sessions.some(x=>x.key===prev&&x.key<=today)?prev:'';
+      const day=document.getElementById('attDaySelect');const prev=day.value;day.innerHTML='<option value="">Chọn buổi</option>'+sessions.filter(x=>x.key<=today).map(x=>`<option value="${x.key}">${x.dayLabel} ${x.dateLabel}</option>`).join('');day.value=sessions.some(x=>x.key===prev&&x.key<=today)?prev:'';renderBulkDateControls('student');
       document.getElementById('attendanceHeadRow').innerHTML=
         '<th class="px-3 py-3 min-w-[160px] sticky left-0 bg-vvnBlue z-10">Môn sinh</th>'+sessions.map(x=>`<th class="px-2 py-2 text-center whitespace-nowrap leading-tight min-w-[46px]"><div class="text-vvnYellow text-[11px] font-extrabold">${x.dayLabel}</div><div class="text-[10px] font-semibold text-blue-100">${x.dateLabel}</div></th>`).join('')+'<th class="px-3 py-3 text-center whitespace-nowrap">% Vắng</th>';
       document.getElementById('attendanceTableBody').innerHTML=filteredStudents.map(s=>{
@@ -2024,6 +2138,7 @@ const THEME_KEY='vvn_theme_v6';
         const rate=attendanceRate(s,sessions);
         return `<tr class="hover:bg-blue-50/30 dark:hover:bg-slate-700/30"><td class="px-3 py-2 font-bold sticky left-0 bg-white dark:bg-slate-800 z-10">${esc(s.name)}<div class="text-[10px] font-normal text-slate-500">${esc(s.clb)}</div></td>${cells}<td id="att-rate-${esc(s.id)}" class="px-3 py-2 text-center font-extrabold ${rate>=50?'text-rose-600':'text-emerald-600'}">${rate}%</td></tr>`;
       }).join('')||`<tr><td colspan="${sessions.length+2}" class="p-6 text-center text-slate-500">Không có môn sinh nào trong CLB đã chọn.</td></tr>`;
+      renderDailyAttendanceStats();
     }
     function refreshAttendanceCells(entries){
       const m=getCurrentMonth(),today=dateVN(),sessions=getScheduleDatesForMonth(m,attendanceSchedule),byDay=new Map(sessions.map(x=>[x.key,x])),byId=new Map(appData.students.map(s=>[s.id,s])),rates=new Set();
@@ -2137,16 +2252,17 @@ const THEME_KEY='vvn_theme_v6';
     }
     function markAllAttendance(val){
       if(busy&&!attendanceOwnsBusy||attendanceRecovering||!['','C','L'].includes(val)||!allowed('admin')&&!allowed('coach'))return;
-      const m=getCurrentMonth(),date=document.getElementById('attDaySelect')?.value,students=getFilteredAttendanceStudents().filter(s=>canAttend(s,date));
-      if(!date||date>dateVN()||!students.length||!getScheduleDatesForMonth(m,attendanceSchedule).some(x=>x.key===date))return showToast('Chọn một buổi đã đến hạn và CLB phù hợp.','warning');
-      const changed=students.filter(s=>attendanceValue(s.id,date)!==val);
-      if(!changed.length)return showToast(val?'Môn sinh đã có trạng thái này.':'Buổi chọn chưa có điểm danh để xóa.','warning');
-      const club=document.getElementById('attClbFilter')?.value||'all',scope=club==='all'?'các CLB đang được hiển thị':club,dayLabel=date.split('-').reverse().join('/');
-      const overwrite=changed.filter(s=>attendanceValue(s.id,date)).length;
-      const prompt=val?'Đánh dấu '+attendanceStatusLabel(val)+' cho '+changed.length+' môn sinh ('+scope+') ngày '+dayLabel+'?'+(overwrite?' '+overwrite+' ô đã điểm danh sẽ được thay bằng trạng thái mới.':''):'Xóa điểm danh ngày '+dayLabel+' của '+changed.length+' môn sinh ('+scope+')? Các ô về trạng thái chưa điểm danh; không xóa hồ sơ hay dữ liệu ngày khác.';
+      const dates=selectedBulkDays('student');
+      if(!validBulkDays('student',dates))return showToast('Chọn một hoặc nhiều buổi đã đến hạn trong lịch đang chọn.','warning');
+      const students=getFilteredAttendanceStudents(),changed=[];
+      for(const date of dates)for(const st of students)if(canAttend(st,date)&&attendanceValue(st.id,date)!==val)changed.push({id:st.id,day:date});
+      if(!changed.length)return showToast(val?'Không có ô cần đổi trạng thái.':'Các ngày chọn chưa có điểm danh để xóa.','warning');
+      const club=document.getElementById('attClbFilter')?.value||'all',scope=club==='all'?'các CLB đang được hiển thị':club,dayLabel=bulkDaysLabel(dates),people=new Set(changed.map(x=>x.id)).size;
+      const overwrite=changed.filter(x=>attendanceValue(x.id,x.day)).length;
+      const prompt=val?'Đánh dấu '+attendanceStatusLabel(val)+' cho '+people+' môn sinh ('+scope+'), '+dates.length+' ngày: '+dayLabel+'? '+changed.length+' ô sẽ thay đổi.'+(overwrite?' '+overwrite+' ô đã điểm danh sẽ được thay bằng trạng thái mới.':''):'Xóa điểm danh ngày '+dayLabel+' của '+people+' môn sinh ('+scope+')? '+changed.length+' ô về trạng thái chưa điểm danh; không xóa hồ sơ hay dữ liệu ngày khác.';
       if(!confirm(prompt))return;
-      for(const s of changed)stageAttendance(s.id,date,val);
-      refreshAttendanceCells(changed.map(s=>({id:s.id,day:date})));
+      for(const x of changed)stageAttendance(x.id,x.day,val);
+      refreshAttendanceCells(changed);
       updateAttendanceSyncUI();scheduleAttendanceSave();
     }
 
@@ -2628,12 +2744,12 @@ const THEME_KEY='vvn_theme_v6';
     const coachPayBulkSelection=new Set();
     let coachPayBulkMonth='';
     function resetCoachPayBulk(){
-      coachPayBulkSelection.clear();coachPayBulkMonth='';
+      coachPayBulkSelection.clear();coachPayBulkMonth='';setBulkDays('coach',[]);
     }
     function prepareCoachPayBulk(month,rows){
       const date=document.getElementById('coachPayBulkDate'),qty=document.getElementById('coachPayBulkQty');
       if(coachPayBulkMonth!==month){
-        coachPayBulkSelection.clear();coachPayBulkMonth=month;
+        coachPayBulkSelection.clear();coachPayBulkMonth=month;setBulkDays('coach',[]);
         if(date)date.value=dateVN().startsWith(month)?dateVN():'';
         if(qty)qty.value='1';
       }
@@ -2656,12 +2772,12 @@ const THEME_KEY='vvn_theme_v6';
         const input=document.getElementById('coach-pay-select-'+r.id);
         if(input)input.checked=coachPayBulkSelection.has(r.id);
       }
-      const day=document.getElementById('coachPayBulkDate')?.value||'',validDay=coachPayDateOK(day)&&day.slice(0,7)===coachPayBulkMonth,ready=allowed('admin')&&count>0&&validDay;
+      const dates=selectedBulkDays('coach'),validDay=coachPayBulkMonth===getCurrentMonth()&&validBulkDays('coach',dates),ready=allowed('admin')&&count>0&&validDay;
       const dayHeading=document.getElementById('coachPaySelectedDayHeading');
-      if(dayHeading)dayHeading.textContent=validDay?'Buổi ngày '+day.slice(8,10)+'/'+day.slice(5,7):'Buổi ngày chọn';
+      if(dayHeading)dayHeading.textContent=validDay?(dates.length===1?'Buổi ngày '+dates[0].slice(8,10)+'/'+dates[0].slice(5,7):'Buổi trong '+dates.length+' ngày chọn'):'Buổi ngày chọn';
       for(const r of coachPayRows(coachPayBulkMonth)){
         const cell=document.getElementById('coach-pay-selected-day-'+r.id);
-        if(cell){const n=validDay?(r.days?.[day]||0):0;cell.textContent=validDay?String(n):'—';cell.className='px-3 py-3 text-center font-bold whitespace-nowrap '+(n?'text-emerald-600 dark:text-emerald-400':'text-slate-400');}
+        if(cell){const n=validDay?dates.reduce((sum,d)=>sum+Number(r.days?.[d]||0),0):0;cell.textContent=validDay?String(n):'—';cell.className='px-3 py-3 text-center font-bold whitespace-nowrap '+(n?'text-emerald-600 dark:text-emerald-400':'text-slate-400');}
       }
       for(const id of ['coachPayBulkMark','coachPayBulkClear']){
         const btn=document.getElementById(id);if(btn)btn.disabled=!ready;
@@ -2681,9 +2797,9 @@ const THEME_KEY='vvn_theme_v6';
     }
     async function applyCoachPayBulk(mode){
       if(!guard('admin')||busy||!['mark','clear'].includes(mode))return false;
-      const month=getCurrentMonth(),day=document.getElementById('coachPayBulkDate')?.value||'';
-      if(month!==coachPayBulkMonth||!coachPayMonthValid(month)||!coachPayDateOK(day)||day.slice(0,7)!==month){
-        showToast('Chọn ngày chấm công hợp lệ trong tháng đang xem.','warning');return false;
+      const month=getCurrentMonth(),dates=selectedBulkDays('coach');
+      if(month!==coachPayBulkMonth||!coachPayMonthValid(month)||!validBulkDays('coach',dates)){
+        showToast('Chọn một hoặc nhiều ngày chấm công hợp lệ trong tháng đang xem.','warning');return false;
       }
       const count=mode==='clear'?0:coachPayNumber(document.getElementById('coachPayBulkQty')?.value,20);
       if(count===null||(mode==='mark'&&count<1)){
@@ -2691,16 +2807,16 @@ const THEME_KEY='vvn_theme_v6';
       }
       const rows=coachPayRows(month),selected=rows.filter(r=>!r.paidDate&&coachPayBulkSelection.has(r.id));
       if(!selected.length){showToast('Chọn ít nhất một HLV chưa chi.','warning');return false;}
-      const changed=selected.filter(r=>(r.days?.[day]||0)!==count);
+      const changed=selected.filter(r=>dates.some(day=>(r.days?.[day]||0)!==count));
       if(!changed.length){showToast(mode==='clear'?'Ngày chọn chưa có buổi chấm công để xóa.':'Các HLV đã có đúng số buổi này.','warning');return false;}
-      const dateLabel=day.split('-').reverse().join('/'),oldCount=changed.filter(r=>r.days?.[day]>0).length;
+      const dateLabel=bulkDaysLabel(dates),oldCount=changed.reduce((n,r)=>n+dates.filter(day=>r.days?.[day]>0&&r.days[day]!==count).length,0),changedCells=changed.reduce((n,r)=>n+dates.filter(day=>(r.days?.[day]||0)!==count).length,0);
       const prompt=mode==='clear'
-        ?'Xóa điểm danh ngày '+dateLabel+' của '+changed.length+' HLV đã chọn? Số buổi ngày này về 0; không xóa hồ sơ, đơn giá hoặc chuyên cần.'
-        :'Đặt '+count+' buổi ngày '+dateLabel+' cho '+changed.length+' HLV đã chọn?'+(oldCount?' '+oldCount+' HLV đã có chấm công ngày này sẽ được thay bằng số buổi mới (không cộng dồn).':'')+' Chỉ áp dụng ngày này.';
+        ?'Xóa điểm danh ngày '+dateLabel+' của '+changed.length+' HLV đã chọn? '+changedCells+' ô sẽ về 0; không xóa hồ sơ, đơn giá hoặc chuyên cần.'
+        :'Đặt '+count+' buổi/ngày cho '+changed.length+' HLV trong '+dates.length+' ngày: '+dateLabel+'? '+changedCells+' ô sẽ thay đổi.'+(oldCount?' '+oldCount+' ô đã có chấm công sẽ được thay bằng số buổi mới (không cộng dồn).':'')+' Chỉ áp dụng các ngày đã chọn.';
       if(!confirm(prompt))return false;
       const updates=new Map(changed.map(r=>{
         const days={...r.days};
-        if(count)days[day]=count;else delete days[day];
+        for(const day of dates){if(count)days[day]=count;else delete days[day];}
         return [r.id,{...r,days}];
       }));
       appData.coachPayroll[month]=rows.map(r=>updates.get(r.id)||r);
@@ -2708,8 +2824,8 @@ const THEME_KEY='vvn_theme_v6';
       if(![...updates].every(([id,expected])=>{const persisted=coachPayRow(month,id);return persisted&&coachPayFingerprint(persisted)===coachPayFingerprint(expected);})){
         showToast('Chưa xác nhận được chấm công trên máy chủ. Kiểm tra đã cập nhật domain.mjs chưa.','error');return false;
       }
-      renderLedger();
-      showToast((mode==='clear'?'Đã xóa điểm danh ':'Đã điểm danh ')+changed.length+' HLV ngày '+dateLabel+'.');
+      renderLedger();renderDailyAttendanceStats();
+      showToast((mode==='clear'?'Đã xóa điểm danh ':'Đã điểm danh ')+changed.length+' HLV trong '+dates.length+' ngày đã chọn.');
       return true;
     }
     function configureCoachPayrollUI(){
@@ -2729,12 +2845,13 @@ const THEME_KEY='vvn_theme_v6';
         </div>
         <div id="coachPaySummary" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
         <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 p-3 flex flex-wrap gap-3 items-end">
-          <label class="text-xs font-bold">Ngày chấm công<input id="coachPayBulkDate" type="date" onchange="updateCoachPayBulkUI()" class="block mt-1 px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"></label>
-          <label class="text-xs font-bold">Số buổi<input id="coachPayBulkQty" type="number" min="1" max="20" step="1" value="1" class="block mt-1 w-20 px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"></label>
+          <label class="text-xs font-bold">Ngày chấm công<input id="coachPayBulkDate" type="date" onchange="singleBulkDateChanged('coach')" class="block mt-1 px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"></label>
+          <label class="text-xs font-bold">Số buổi / ngày<input id="coachPayBulkQty" type="number" min="1" max="20" step="1" value="1" class="block mt-1 w-20 px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"></label>
           <button id="coachPayBulkMark" type="button" disabled onclick="applyCoachPayBulk('mark')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-40">Điểm danh đồng loạt</button>
           <button id="coachPayBulkClear" type="button" disabled onclick="applyCoachPayBulk('clear')" class="px-3 py-2 rounded-lg bg-rose-50 dark:bg-rose-900/40 text-rose-700 dark:text-rose-200 text-xs font-bold disabled:opacity-40">Xóa điểm danh đồng loạt</button>
           <span id="coachPayBulkCount" role="status" aria-live="polite" class="text-xs font-bold text-slate-600 dark:text-slate-300"></span>
-          <p class="w-full text-xs text-slate-500">Tích chọn HLV chưa chi ở bảng dưới. Điểm danh đặt số buổi của ngày chọn (không cộng dồn); xóa chỉ bỏ chấm công ngày đó.</p>
+          ${bulkDateControls('coach')}
+          <p class="w-full text-xs text-slate-500">Tích chọn HLV chưa chi. Chọn nhiều ngày ở trên; đặt số buổi mỗi ngày (không cộng dồn). Xóa chỉ bỏ chấm công các ngày chọn.</p>
         </div>
         <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
           <table class="w-full text-left border-collapse text-xs"><thead><tr class="bg-vvnBlue text-white whitespace-nowrap">
@@ -2774,7 +2891,7 @@ const THEME_KEY='vvn_theme_v6';
         </tr>`;
       }).join('')||'<tr><td colspan="10" class="p-6 text-center text-slate-500">Chưa có HLV trong tháng này. Bấm Thêm HLV để bắt đầu chấm công.</td></tr>';
       summary.innerHTML=[['Tổng phải chi',total,'text-vvnBlue dark:text-vvnYellow'],['Đã chi',paid,'text-emerald-600'],['Còn phải chi',total-paid,'text-rose-600']].map(([name,amount,cls])=>`<div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 p-3"><p class="text-xs text-slate-500 font-bold">${name}</p><p class="text-lg font-extrabold ${cls}">${formatVND(amount)}</p></div>`).join('');
-      updateCoachPayBulkUI();
+      renderBulkDateControls('coach');updateCoachPayBulkUI();
       const cash=document.getElementById('coachPayCashNote');if(cash)cash.textContent='Chi HLV ghi sổ theo ngày chi trong tháng đang xem: '+formatVND(workCash)+'. Nếu trả công ở tháng sau, sổ quỹ ghi vào tháng thực tế chi.';
     }
     function ensureCoachPayDialog(){

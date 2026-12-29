@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {getPool,transaction} from '../server/db.mjs';
 import {theoryAction} from '../server/theory.mjs';
-import {AppError,loginName,birthDatePassword,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach} from '../server/domain.mjs';
+import {AppError,loginName,birthDatePassword,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach,replaceStudentDataset} from '../server/domain.mjs';
 import {sha,token,hashPassword,verifyPassword,passwordOK,equalSecret,cookieValue,sessionCookie} from '../server/security.mjs';
 const fail=(status,msg)=>{throw new AppError(status,msg);};
 const json=(status,body,cookie)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff',...(cookie?{'Set-Cookie':cookie}:{})}});
@@ -167,6 +167,33 @@ export async function handle(req){
         await audit(c,a,a.role==='coach'?'attendance_saved':'data_saved',result.rows[0].revision);
         return await snapshot(c,a);
       });return json(200,result);
+    }
+    // A separate high-impact admin operation. Backup acknowledgement, typed
+    // confirmation, re-authentication and the same locked revision are required.
+    if(action==='students_reset'){
+      requireRole(actor,'admin');
+      if(b.confirmation!=='RESET MON SINH'||b.backupConfirmed!==true||b.backupRevision!==b.revision||!Number.isInteger(b.revision))
+        fail(400,'Cần sao lưu, xác nhận đúng nội dung và đúng phiên bản dữ liệu.');
+      await throttle('students-reset:'+actor.id,8);
+      if(!await verifyPassword(b.password,actor.password_hash))fail(403,'Mật khẩu Admin không đúng.');
+      const response=await transaction(async c=>{
+        const a=await lookup(req,c,true);requireRole(a,'admin');
+        if(a.must_change||a.password_hash!==actor.password_hash)fail(403,'Hãy đăng nhập lại trước khi reset.');
+        const old=await findState(c,true);
+        if(!old||b.revision!==old.revision)fail(409,'Dữ liệu đã thay đổi. Hãy tải lại, kiểm tra file và sao lưu lại trước khi reset.');
+        const data=replaceStudentDataset(old.data,b.mode,b.students,b.fees,randomUUID);
+        if(Buffer.byteLength(JSON.stringify(data))>2_700_000)fail(413,'Dữ liệu mới vượt giới hạn phiên bản này. Chưa reset dữ liệu.');
+        // Keep account rows for audit references; revoke old family logins.
+        // Old student IDs are never reused. Parents need new verified links.
+        await c.query("update vovinam.accounts set active=false,parent_student_ids='[]'::jsonb where role in ('student','parent')");
+        await c.query("delete from vovinam.sessions where account_id in (select id from vovinam.accounts where role in ('student','parent'))");
+        const result=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
+        if(count(result)!==1)fail(409,'Dữ liệu đã thay đổi.');
+        const fees=Object.values(data.tuition).flatMap(Object.values);
+        const paid=fees.filter(f=>f.paid);
+        await audit(c,a,'students_reset:'+old.data.students.length+':'+data.students.length+':'+paid.length,result.rows[0].revision);
+        return {...await snapshot(c,a),resetSummary:{removed:old.data.students.length,imported:data.students.length,paid:paid.length,paidTotal:paid.reduce((n,f)=>n+f.amount,0)}};
+      });return json(200,response);
     }
     // Explicit admin-only deletion, with one locked revision for all selected IDs.
     // No profile with attendance or tuition history can be deleted.

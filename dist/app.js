@@ -55,12 +55,26 @@ const THEME_KEY='vvn_theme_v6';
       const event=(st.statusHistory||[]).find(e=>e.date>dateVN());
       return event?'<span class="block text-[10px] text-slate-500 mt-1">'+esc(event.status)+' từ '+esc(event.date.split('-').reverse().join('/'))+'</span>':'';
     }
+    // The tuition period is a month: include the entire enrollment month,
+    // exclude earlier months, and retain legacy pupils with no known start date.
+    function tuitionEnrolled(st,m){return !!st&&(!st.enrollmentDate||st.enrollmentDate.slice(0,7)<=m);}
+    function tuitionActiveInMonth(st,m){
+      if(!tuitionEnrolled(st,m))return false;
+      const [y,mo]=m.split('-').map(Number),n=new Date(Date.UTC(y,mo,0)).getUTCDate();
+      const first=st.enrollmentDate?.slice(0,7)===m?Number(st.enrollmentDate.slice(8,10)):1;
+      for(let i=first;i<=n;i++)if(statusOn(st,m+'-'+String(i).padStart(2,'0'))==='Đang học')return true;
+      return false;
+    }
+    function priorEnrollmentPayments(m,club='all'){
+      return appData.students.filter(s=>!tuitionEnrolled(s,m)&&(club==='all'||(s.clb||'').trim()===club)&&appData.tuition[m]?.[s.id]?.paid).map(s=>({s,rec:appData.tuition[m][s.id]}));
+    }
     function feeInfo(st,m) {
       const rec=appData.tuition[m]?.[st.id] || {};
       const baseFee=money(rec.baseFee, money(st.baseFee,300000)), discount=Math.min(baseFee,money(rec.discount,money(st.discount)));
       const absRate=getStudentAbsenceRate(st.id,m);
-      const isExempt=!rec.paid && (!activeInMonth(st,m)||absRate>=80||baseFee-discount===0);
-      return {rec,baseFee,discount,absRate,isExempt,mustPay:isExempt?0:money(rec.paid?rec.amount:null,baseFee-discount)};
+      const notEnrolled=!tuitionEnrolled(st,m);
+      const isExempt=notEnrolled||!rec.paid&&(!tuitionActiveInMonth(st,m)||absRate>=80||baseFee-discount===0);
+      return {rec,baseFee,discount,absRate,isExempt,notEnrolled,mustPay:isExempt?0:money(rec.paid?rec.amount:null,baseFee-discount)};
     }
     function csvCell(v) { let x=String(v??''); if (/^\s*[=+@-]/.test(x)||/^[\t\r\n]/.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; }
     // Native XLSX writer for all tabular exports. Valid Office Open XML with a
@@ -185,7 +199,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     function showSession(result){acceptSnapshot(result);renderLogos();if(currentSession.mustChange)lockPasswordScreen();else enterApp();}
     function clearLocalSession(){
-      resetAttendanceQueue();setBulkDays('student',[]);attendanceStatsMonth='';
+      resetAttendanceQueue();setBulkDays('student',[]);attendanceStatsMonth='';document.getElementById('priorEnrollmentPayments')?.remove?.();
       document.getElementById('leaveDialog')?.close();
       const dateDialog=document.getElementById('tuitionDateDialog');if(dateDialog?.open)dateDialog.close();tuitionDateEdit=null;
       const coachDialog=document.getElementById('coachPayDialog');if(coachDialog?.open)coachDialog.close();coachPayDraft=null;resetCoachPayBulk();document.getElementById('coachPayrollSection')?.remove?.();
@@ -811,7 +825,7 @@ const THEME_KEY='vvn_theme_v6';
       if(!s){card.innerHTML='<div class="p-6 text-center text-slate-500">Chưa có môn sinh được liên kết. Vui lòng liên hệ Admin.</div>';return;}
       const m = getCurrentMonth();
       const mDisp = formatMonthDisplay(m);
-      const f=feeInfo(s,m);const tInfo={...f.rec,amount:f.mustPay,exempt:f.isExempt};
+      const f=feeInfo(s,m);const tInfo={...f.rec,amount:f.mustPay,exempt:f.isExempt,notEnrolled:f.notEnrolled};
       const fee = money(tInfo.amount);
       const b = appData.bankInfo || {};
       const transferNote = studentTransferNote(s,m);
@@ -831,12 +845,13 @@ const THEME_KEY='vvn_theme_v6';
         <div class="p-5 space-y-4">
           <div class="p-4 rounded-2xl border text-center ${tInfo.paid ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'}">
             <div class="text-xs font-bold uppercase ${tInfo.paid ? 'text-emerald-700' : 'text-rose-700'}">THÁNG ${mDisp}</div>
-            <div class="text-xl font-extrabold mt-1 ${tInfo.paid ? 'text-emerald-700' : 'text-rose-700'}">${tInfo.exempt ? 'MIỄN THU' : tInfo.paid ? 'ĐÃ ĐÓNG HỌC PHÍ' : 'CHƯA ĐÓNG HỌC PHÍ'}</div>
-            <div class="text-sm font-bold text-slate-700 mt-1">Số tiền: ${formatVND(fee)}</div>
+            <div class="text-xl font-extrabold mt-1 ${tInfo.paid ? 'text-emerald-700' : 'text-rose-700'}">${tInfo.notEnrolled?'CHƯA VÀO HỌC':tInfo.exempt ? 'MIỄN THU' : tInfo.paid ? 'ĐÃ ĐÓNG HỌC PHÍ' : 'CHƯA ĐÓNG HỌC PHÍ'}</div>
+            <div class="text-sm font-bold text-slate-700 mt-1">${tInfo.notEnrolled?'Không phát sinh học phí trong tháng này':'Số tiền: '+formatVND(fee)}</div>
+            ${tInfo.notEnrolled&&tInfo.paid?'<p class="text-xs text-amber-700 mt-1">Có khoản đã thu trước ngày vào học: '+formatVND(tInfo.amount===0?f.rec.amount:tInfo.amount)+'. Vui lòng liên hệ Admin để đối chiếu.</p>':''}
             ${tInfo.paid ? `<div class="text-xs font-semibold text-emerald-700 mt-1">Ngày thu: ${esc(displayTuitionPaidDate(tInfo))}</div>` : ''}
           </div>
           <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700"><h3 class="font-bold mb-3">Điểm danh tháng ${mDisp}</h3><div class="grid grid-cols-2 gap-2 text-center"><div class="bg-emerald-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-emerald-600">${stats.C}</strong><p class="text-xs">Có mặt</p></div><div class="bg-rose-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-rose-600">${stats.V}</strong><p class="text-xs">Vắng</p></div><div class="bg-amber-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-amber-600">${stats.T}</strong><p class="text-xs">Đi trễ</p></div><div class="bg-blue-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-blue-600">${stats.P}</strong><p class="text-xs">Nghỉ có phép</p></div></div></div>
-          ${!b.accountNo ? '<p class="text-sm text-slate-500">Thông tin thanh toán chưa được cấu hình. Liên hệ quản trị viên để được hướng dẫn thanh toán.</p>' : `<div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 space-y-2.5 text-sm">
+          ${tInfo.notEnrolled?'':!b.accountNo ? '<p class="text-sm text-slate-500">Thông tin thanh toán chưa được cấu hình. Liên hệ quản trị viên để được hướng dẫn thanh toán.</p>' : `<div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 space-y-2.5 text-sm">
             <div class="flex justify-between"><span class="text-slate-500">Ngân hàng</span><strong>${esc(b.bankName || '---')}</strong></div>
             <div class="flex items-center justify-between gap-2">
               <span class="text-slate-500">Số tài khoản</span>
@@ -886,16 +901,17 @@ const THEME_KEY='vvn_theme_v6';
     // ==========================================
     function renderDashboard() {
       const m = getCurrentMonth();
-      const active = appData.students.filter(s => activeInMonth(s,m));
+      const active = appData.students.filter(s => tuitionActiveInMonth(s,m));
       let paidCount = 0, paidAmt = 0, dueAmt = 0;
       const beltMap=Object.create(null), clbMap=Object.create(null);
       active.forEach(s=>beltMap[s.belt]=(beltMap[s.belt]||0)+1);
-      appData.students.forEach(s=>{
+      appData.students.filter(s=>tuitionEnrolled(s,m)).forEach(s=>{
         const f=feeInfo(s,m);clbMap[s.clb] ||= {paid:0,due:0};
         if(f.rec.paid){paidCount++;paidAmt+=f.mustPay;clbMap[s.clb].paid+=f.mustPay;}
         else {dueAmt+=f.mustPay;clbMap[s.clb].due+=f.mustPay;}
       });
-      document.getElementById('dashSubtitle').textContent='Tháng '+formatMonthDisplay(m)+' · '+Object.keys(clbMap).length+' CLB / võ đường';
+      const prior=priorEnrollmentPayments(m),priorAmt=prior.reduce((n,x)=>n+money(x.rec.amount),0);
+      document.getElementById('dashSubtitle').textContent='Tháng '+formatMonthDisplay(m)+' · '+Object.keys(clbMap).length+' CLB / võ đường'+(prior.length?' · '+formatVND(priorAmt)+' đã thu trước tháng vào học (cần đối chiếu tại Học phí)':'');
       document.getElementById('dashboardClubs').innerHTML=Object.entries(clbMap).map(([clb,x])=>{const total=x.paid+x.due,pct=total?Math.round(x.paid/total*100):0;return `<div><div class="flex justify-between gap-2 text-sm mb-2"><strong>${esc(clb)}</strong><span class="text-slate-500">${formatVND(x.paid)} / ${formatVND(total)} · ${pct}%</span></div><div class="h-2.5 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden"><div class="h-full bg-emerald-500 rounded-full" style="width:${pct}%"></div></div></div>`;}).join('')||'<p class="text-slate-500">Chưa có dữ liệu.</p>';
       document.getElementById('kpiCards').innerHTML = `
         <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-slate-700"><div class="text-[11px] font-bold text-slate-500 uppercase">Tổng môn sinh</div><div class="text-2xl font-extrabold text-vvnBlue dark:text-vvnYellow mt-1">${appData.students.length}</div></div>
@@ -2300,9 +2316,10 @@ const THEME_KEY='vvn_theme_v6';
 
     function getStudentAbsenceRate(stuId, monthStr) {
       const rec = appData.attendance[monthStr]?.[stuId] || {};
+      const enrollment=appData.students.find(s=>s.id===stuId)?.enrollmentDate||'';
       let absent = 0, validTotal = 0;
       Object.entries(rec).forEach(([date,val]) => {
-        if(date>dateVN()||!date.startsWith(monthStr))return;
+        if(date>dateVN()||!date.startsWith(monthStr)||(enrollment&&date<enrollment))return;
         if (['C','V','T'].includes(val)) validTotal++;
         if (val === 'V') absent++;
       });
@@ -2312,7 +2329,7 @@ const THEME_KEY='vvn_theme_v6';
     async function updateStudentFeeField(stuId, field, value) {
       if(!guard('admin'))return;
       const s=appData.students.find(x=>x.id===stuId),m=getCurrentMonth();if(!s)return;
-      const f=feeInfo(s,m);if(f.rec.paid){showToast('Học phí đã thu. Hủy xác nhận trước khi điều chỉnh.','warning');renderTuitionTable();return;}
+      const f=feeInfo(s,m);if(f.notEnrolled){showToast('Tháng này trước ngày vào học, không phát sinh học phí.','warning');renderTuitionTable();return;}if(f.rec.paid){showToast('Học phí đã thu. Hủy xác nhận trước khi điều chỉnh.','warning');renderTuitionTable();return;}
       const num=money(value);const baseFee=field==='baseFee'?num:f.baseFee;const discount=field==='discount'?num:f.discount;
       if(discount>baseFee){showToast('Miễn giảm không được vượt học phí gốc.','error');renderTuitionTable();return;}
       appData.tuition[m] ||= {};appData.tuition[m][stuId]={...f.rec,paid:false,baseFee,discount,amount:baseFee-discount};
@@ -2416,7 +2433,7 @@ const THEME_KEY='vvn_theme_v6';
       document.getElementById('tuitionDateTitle').textContent='Chỉnh sửa ngày vào học';
       document.getElementById('tuitionDateStudent').textContent=s.name+' · '+s.studentCode+' · '+s.clb;
       document.getElementById('tuitionDateLabel').textContent='Ngày bắt đầu học';
-      document.getElementById('tuitionDateHint').textContent='Không tự thay đổi học phí hoặc điểm danh. Để trống nếu chưa rõ ngày vào học.';
+      document.getElementById('tuitionDateHint').textContent='Chỉ hiển thị thu học phí từ tháng vào học. Không xóa dữ liệu cũ; khoản đã thu trước đó được giữ để đối chiếu. Để trống nếu chưa rõ.';
       document.getElementById('tuitionDateSave').textContent='Lưu ngày vào học';
       input.required=false;input.min='1900-01-01';input.max=dateVN();input.value=s.enrollmentDate||'';
       tuitionDateError('');
@@ -2467,6 +2484,21 @@ const THEME_KEY='vvn_theme_v6';
       }
     }
 
+    function renderPriorEnrollmentPayments(m,club){
+      const body=document.getElementById('tuitionTableBody'),table=body?.closest?.('table');
+      if(!table)return;
+      let box=document.getElementById('priorEnrollmentPayments');
+      if(!box){
+        box=document.createElement('details');box.id='priorEnrollmentPayments';
+        box.className='mt-3 rounded-xl border border-amber-200 dark:border-amber-700 p-3 text-xs bg-amber-50 dark:bg-slate-800';
+        table.parentElement.after(box);
+      }
+      const records=priorEnrollmentPayments(m,club);
+      box.hidden=!records.length;
+      if(!records.length){box.replaceChildren();box.open=false;return;}
+      const total=records.reduce((n,x)=>n+money(x.rec.amount),0);
+      box.innerHTML=`<summary class="cursor-pointer font-bold text-amber-800 dark:text-amber-300">Đối chiếu khoản đã thu trước tháng vào học: ${records.length} khoản · ${formatVND(total)}</summary><p class="mt-2 text-slate-600 dark:text-slate-300">Các khoản cũ vẫn được lưu, không nằm trong danh sách phải thu và tổng chỉ tiêu học phí tháng. Hủy xác nhận chỉ khi ghi nhận nhầm.</p><div class="mt-2 divide-y divide-amber-100 dark:divide-slate-700">${records.map(({s,rec})=>`<div class="py-2 flex flex-wrap justify-between gap-2 items-center"><div><strong>${esc(s.name)}</strong> · ${esc(s.studentCode)} <span class="text-slate-500">· Vào học ${esc(displayEnrollmentDate(s))}</span><div>${formatVND(rec.amount)} · Ngày thu ${esc(displayTuitionPaidDate(rec))}</div></div><div class="flex flex-wrap gap-2"><button type="button" onclick="openReceiptModal('${esc(s.id)}')" class="font-bold text-blue-700 dark:text-blue-300">Phiếu thu cũ</button><button type="button" onclick="togglePaid('${esc(s.id)}')" class="font-bold text-rose-600">Hủy xác nhận</button></div></div>`).join('')}</div>`;
+    }
     function renderTuitionTable() {
       populateTuitionClubFilter();
       const m = getCurrentMonth();
@@ -2484,7 +2516,8 @@ const THEME_KEY='vvn_theme_v6';
       let exemptCount = 0;
 
       const clbStats = Object.create(null);
-      appData.students.forEach(s => {
+      const eligibleStudents=appData.students.filter(s=>tuitionEnrolled(s,m));
+      eligibleStudents.forEach(s => {
         const clubName = (s.clb || 'Chưa phân CLB').trim();
         clbStats[clubName] = clbStats[clubName] || { count: 0, shouldPay: 0, paid: 0, due: 0 };
         const {baseFee,discount,mustPay,absRate,isExempt,rec}=feeInfo(s,m);
@@ -2497,7 +2530,7 @@ const THEME_KEY='vvn_theme_v6';
         }
       });
 
-      const scopedStudents = appData.students.filter(s => clbFilter === 'all' || (s.clb || '').trim() === clbFilter);
+      const scopedStudents = eligibleStudents.filter(s => clbFilter === 'all' || (s.clb || '').trim() === clbFilter);
       let countAll = 0, countPaid = 0, countUnpaid = 0, countExempt = 0;
 
       const rows = scopedStudents.map(s => {
@@ -2606,13 +2639,14 @@ const THEME_KEY='vvn_theme_v6';
           </td>
         </tr>`).join('') || '<tr><td colspan="8" class="p-8 text-center text-slate-500">Không có dữ liệu phù hợp.</td></tr>';
 
+      renderPriorEnrollmentPayments(m,clbFilter);
       if (window.lucide) lucide.createIcons();
     }
 
     function exportTuitionCSV() {
       if(!guard('admin'))return;
       const m=getCurrentMonth(),clb=document.getElementById('tuitionClbFilter').value;
-      const rows=appData.students.filter(s=>clb==='all'||s.clb===clb).map(s=>{const f=feeInfo(s,m);return [s.studentCode,s.name,s.clb,s.belt,f.baseFee,f.discount,f.mustPay,f.absRate,f.isExempt?'Miễn thu':f.rec.paid?'Đã thu':'Chưa thu',f.rec.paid?(tuitionPaidDate(f.rec.paidAt)||f.rec.paidAt||''):'',s.enrollmentDate||''];});
+      const rows=appData.students.filter(s=>tuitionEnrolled(s,m)&&(clb==='all'||s.clb===clb)).map(s=>{const f=feeInfo(s,m);return [s.studentCode,s.name,s.clb,s.belt,f.baseFee,f.discount,f.mustPay,f.absRate,f.isExempt?'Miễn thu':f.rec.paid?'Đã thu':'Chưa thu',f.rec.paid?(tuitionPaidDate(f.rec.paidAt)||f.rec.paidAt||''):'',s.enrollmentDate||''];});
       downloadExcelTable('hoc-phi-'+m+'.xlsx',[['Mã số','Họ tên','Đơn vị','Cấp đai','Học phí gốc','Miễn giảm','Số tiền','Tỷ lệ vắng (%)','Trạng thái','Ngày thu','Ngày vào học'],...rows],{sheetName:'Học phí',widths:[15,30,35,18,18,18,18,17,18,24,18],textCols:[0],moneyCols:[4,5,6],percentCols:[7],dateCols:[9,10],freezeCols:2});
     }
 
@@ -2625,16 +2659,18 @@ const THEME_KEY='vvn_theme_v6';
     function notifyUnpaidViaZalo() {
       if(!guard('admin'))return;
       const m=getCurrentMonth(),clb=document.getElementById('tuitionClbFilter').value;
-      const rows=appData.students.filter(s=>{const f=feeInfo(s,m);return (clb==='all'||s.clb===clb)&&!f.rec.paid&&!f.isExempt;});
+      const rows=appData.students.filter(s=>{const f=feeInfo(s,m);return tuitionEnrolled(s,m)&&(clb==='all'||s.clb===clb)&&!f.rec.paid&&!f.isExempt;});
       if(!rows.length)return showToast('Không có khoản học phí chưa thu.');copyText(['NHẮC HỌC PHÍ THÁNG '+formatMonthDisplay(m),...rows.map(s=>s.name+' ('+s.studentCode+'): '+formatVND(feeInfo(s,m).mustPay))].join('\n'),'danh sách nhắc học phí');
     }
 
     async function togglePaid(stuId) {
       if(!guard('admin'))return;
       const s=appData.students.find(x=>x.id===stuId),m=getCurrentMonth();if(!s)return;
-      const f=feeInfo(s,m);if(f.isExempt)return;
+      const f=feeInfo(s,m);
+      if(f.notEnrolled&&!f.rec.paid)return showToast('Tháng này trước ngày vào học, không được thu học phí.','warning');
+      if(f.isExempt&&!f.rec.paid)return;
       if(!confirm(f.rec.paid?'Hủy xác nhận khoản thu này?':'Xác nhận đã nhận '+formatVND(f.mustPay)+' từ '+s.name+'?'))return;
-      appData.tuition[m] ||= {};appData.tuition[m][stuId]={paid:!f.rec.paid,paidAt:f.rec.paid?'':new Date().toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}),amount:f.mustPay,baseFee:f.baseFee,discount:f.discount};
+      appData.tuition[m] ||= {};appData.tuition[m][stuId]={paid:!f.rec.paid,paidAt:f.rec.paid?'':new Date().toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}),amount:f.rec.paid?f.rec.amount:f.mustPay,baseFee:f.baseFee,discount:f.discount};
       if(!await saveAppData())return;renderTuitionTable();
     }
 
@@ -2655,7 +2691,9 @@ const THEME_KEY='vvn_theme_v6';
       const s = appData.students.find(x => x.id === stuId);
       if (!s) return;
       const m = getCurrentMonth();
-      const f=feeInfo(s,m);const tInfo={...f.rec,amount:f.mustPay,exempt:f.isExempt};
+      const f=feeInfo(s,m);
+      if(f.notEnrolled&&!f.rec.paid)return showToast('Chưa vào học trong tháng này. Không có phiếu thu học phí.','warning');
+      const tInfo={...f.rec,amount:f.rec.paid?f.rec.amount:f.mustPay,exempt:f.notEnrolled?false:f.isExempt};
       currentReceiptCtx = { s, monthStr: m, tInfo };
 
       document.getElementById('receiptContent').innerHTML = `

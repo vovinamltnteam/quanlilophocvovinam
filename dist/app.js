@@ -207,8 +207,9 @@ const THEME_KEY='vvn_theme_v6';
       logoReadVersion++;currentSession=null;appData=emptyData();lastConfirmed=emptyData();revision=0;portalChildId='';parentEditingPhone='';candidatePhone='';
       selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();
       currentReceiptCtx=null;
-      ['studentsTableBody','studentsGridWrap','attendanceTableBody','attendanceHeadRow','tuitionTableBody','ledgerTableBody','kpiCards','dashboardClubs','tuitionKpiCards','clbProgressWrap','gearProfitCards','studentPortalCard','receiptContent','coachListWrap','adminListWrap','parentListWrap','parentCandidates','parentChildPicker'].forEach(id=>{const el=document.getElementById(id);if(el)el.replaceChildren();});
-      document.querySelectorAll('#studentModal input,#tab-settings input:not([type=file]),#tab-tuition input[type=text]').forEach(el=>{if(['text','password','email','tel','date','hidden'].includes(el.type))el.value='';});
+      v7CloseMenu();v7AttendanceMode='';v7AttendanceDay='';
+      ['v7TodayCards','v7TodayDate','studentsTableBody','studentsGridWrap','attendanceTableBody','attendanceHeadRow','tuitionTableBody','ledgerTableBody','kpiCards','dashboardClubs','tuitionKpiCards','clbProgressWrap','gearProfitCards','studentPortalCard','receiptContent','coachListWrap','adminListWrap','parentListWrap','parentCandidates','parentChildPicker'].forEach(id=>{const el=document.getElementById(id);if(el)el.replaceChildren();});
+      document.querySelectorAll('#studentModal input,#tab-settings input:not([type=file]),#tab-tuition input[type=text],#tab-ledger input[type=text]').forEach(el=>{if(['text','password','email','tel','date','hidden'].includes(el.type))el.value='';});
       resetParentForm();
       if(beltChartInstance){beltChartInstance.destroy();beltChartInstance=null;}if(clbChartInstance){clbChartInstance.destroy();clbChartInstance=null;}
       renderLogos();
@@ -453,6 +454,7 @@ const THEME_KEY='vvn_theme_v6';
         document.querySelectorAll('.nav-tab-btn').forEach(btn => btn.classList.remove('hidden'));
         switchMainTab('dashboard');
       }
+      v7CloseMenu();
       if (window.lucide) lucide.createIcons();
     }
 
@@ -771,7 +773,7 @@ const THEME_KEY='vvn_theme_v6';
     function switchMainTab(tabId) {
       if(attendanceOwnsBusy&&tabId!=='attendance'){showToast('Hãy lưu điểm danh trước khi chuyển mục.','warning');return;}
       if(tabId!=='students'){selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();}
-      if (!currentSession || isFamilyPortal() || (currentSession.role==='coach' && tabId!=='attendance')) return;
+      if (!currentSession || isFamilyPortal() || (currentSession.role==='coach' && tabId!=='attendance') || !document.getElementById('tab-'+tabId)) return;
       document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
       document.getElementById(`tab-${tabId}`)?.classList.remove('hidden');
       document.querySelectorAll('.nav-tab-btn').forEach(btn => {
@@ -781,13 +783,16 @@ const THEME_KEY='vvn_theme_v6';
           : 'nav-tab-btn flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 border-transparent text-blue-100 hover:text-white';
       });
       document.querySelectorAll('.nav-tab-btn').forEach(b=>{b.classList.toggle('hidden',currentSession.role==='coach'&&b.dataset.tab!=='attendance');b.setAttribute('aria-current',b.dataset.tab===tabId?'page':'false');});
-      document.getElementById('pageTitle').textContent=({dashboard:'Tổng quan',students:'Quản lý môn sinh',attendance:'Điểm danh',tuition:'Học phí & sổ quỹ',settings:'Cấu hình hệ thống',theory:'Tài liệu lý thuyết'})[tabId];
+      document.getElementById('pageTitle').textContent=({dashboard:'Tổng quan',students:'Quản lý môn sinh',attendance:'Điểm danh',tuition:'Học phí',payroll:'HLV & chấm công',ledger:'Thu chi',settings:'Cấu hình hệ thống',theory:'Tài liệu lý thuyết'})[tabId];
       if (tabId === 'dashboard') renderDashboard();
       if (tabId === 'students') renderStudents();
       if (tabId === 'attendance') renderAttendanceTable();
-      if (tabId === 'tuition') { renderTuitionTable(); renderLedger(); }
+      if (tabId === 'tuition') { renderTuitionTable(); if(!document.getElementById('tab-ledger'))renderLedger(); }
+      if (tabId === 'payroll') renderCoachPayroll();
+      if (tabId === 'ledger') renderLedger();
       if (tabId === 'settings') renderSettings();
       if (tabId === 'theory') loadTheoryAdmin();
+      v7TagScrollTables();v7CloseMenu();
       if (window.lucide) lucide.createIcons();
     }
 
@@ -843,7 +848,7 @@ const THEME_KEY='vvn_theme_v6';
           <button type="button" onclick="openChangeStudentPwdModal()" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap">Đổi mật khẩu</button>
         </div>
         <div class="p-5 space-y-4">
-          <div class="p-4 rounded-2xl border text-center ${tInfo.paid ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'}">
+          <div class="v7-portal-fee p-4 rounded-2xl border text-center ${tInfo.exempt||tInfo.notEnrolled?'v7-portal-fee-exempt':tInfo.paid ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'}">
             <div class="text-xs font-bold uppercase ${tInfo.paid ? 'text-emerald-700' : 'text-rose-700'}">THÁNG ${mDisp}</div>
             <div class="text-xl font-extrabold mt-1 ${tInfo.paid ? 'text-emerald-700' : 'text-rose-700'}">${tInfo.notEnrolled?'CHƯA VÀO HỌC':tInfo.exempt ? 'MIỄN THU' : tInfo.paid ? 'ĐÃ ĐÓNG HỌC PHÍ' : 'CHƯA ĐÓNG HỌC PHÍ'}</div>
             <div class="text-sm font-bold text-slate-700 mt-1">${tInfo.notEnrolled?'Không phát sinh học phí trong tháng này':'Số tiền: '+formatVND(fee)}</div>
@@ -919,12 +924,13 @@ const THEME_KEY='vvn_theme_v6';
         <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-slate-700"><div class="text-[11px] font-bold text-slate-500 uppercase">Đã thu (${formatMonthDisplay(m)})</div><div class="text-xl font-extrabold text-vvnBlueLight dark:text-emerald-400 mt-1">${formatVND(paidAmt)}</div></div>
         <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-slate-700"><div class="text-[11px] font-bold text-slate-500 uppercase">Còn thiếu</div><div class="text-xl font-extrabold text-rose-600 mt-1">${formatVND(dueAmt)}</div></div>`;
 
+      v7RenderDashboard();
       if (window.Chart) {
         if (beltChartInstance) beltChartInstance.destroy();
         beltChartInstance = new Chart(document.getElementById('beltChart'), {
           type: 'doughnut',
-          data: { labels: Object.keys(beltMap), datasets: [{ data: Object.values(beltMap), backgroundColor: ['#002855', '#0052A3', '#FACC15', '#10B981', '#EF4444'] }] },
-          options: { responsive: true, maintainAspectRatio: false }
+          data: { labels: Object.keys(beltMap), datasets: [{ data: Object.values(beltMap), backgroundColor: ['#153d67','#357fbe','#f6c844','#149879','#7c67b9','#e27a58','#83b8e5'],borderWidth:2,borderColor:document.documentElement.classList.contains('dark')?'#152841':'#ffffff',hoverOffset:5 }] },
+          options: { responsive:true,maintainAspectRatio:false,cutout:'67%',plugins:{legend:{position:'bottom',labels:{usePointStyle:true,padding:12,color:document.documentElement.classList.contains('dark')?'#cbd8ea':'#53677f'}}}}
         });
         if (clbChartInstance) clbChartInstance.destroy();
         clbChartInstance = new Chart(document.getElementById('clbChart'), {
@@ -932,11 +938,11 @@ const THEME_KEY='vvn_theme_v6';
           data: {
             labels: Object.keys(clbMap),
             datasets: [
-              { label: 'Đã thu', data: Object.values(clbMap).map(x => x.paid), backgroundColor: '#10B981' },
-              { label: 'Còn thiếu', data: Object.values(clbMap).map(x => x.due), backgroundColor: '#EF4444' }
+              { label: 'Đã thu', data: Object.values(clbMap).map(x => x.paid), backgroundColor: '#159b79',borderRadius:6,maxBarThickness:38 },
+              { label: 'Còn thiếu', data: Object.values(clbMap).map(x => x.due), backgroundColor: '#e47782',borderRadius:6,maxBarThickness:38 }
             ]
           },
-          options: { responsive: true, maintainAspectRatio: false }
+          options: { responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom',labels:{usePointStyle:true,color:document.documentElement.classList.contains('dark')?'#cbd8ea':'#53677f'}},tooltip:{callbacks:{label:ctx=>ctx.dataset.label+': '+formatVND(ctx.raw)}}},scales:{y:{beginAtZero:true,ticks:{callback:v=>Number(v).toLocaleString('vi-VN'),color:document.documentElement.classList.contains('dark')?'#cbd8ea':'#53677f'},grid:{color:document.documentElement.classList.contains('dark')?'#2b405b':'#e3eaf3'}},x:{ticks:{color:document.documentElement.classList.contains('dark')?'#cbd8ea':'#53677f',callback:function(v){const label=this.getLabelForValue(v);return label.length>22?label.slice(0,21)+'…':label;}},grid:{display:false}}}}
         });
       }
     }
@@ -2154,7 +2160,7 @@ const THEME_KEY='vvn_theme_v6';
         const rate=attendanceRate(s,sessions);
         return `<tr class="hover:bg-blue-50/30 dark:hover:bg-slate-700/30"><td class="px-3 py-2 font-bold sticky left-0 bg-white dark:bg-slate-800 z-10">${esc(s.name)}<div class="text-[10px] font-normal text-slate-500">${esc(s.clb)}</div></td>${cells}<td id="att-rate-${esc(s.id)}" class="px-3 py-2 text-center font-extrabold ${rate>=50?'text-rose-600':'text-emerald-600'}">${rate}%</td></tr>`;
       }).join('')||`<tr><td colspan="${sessions.length+2}" class="p-6 text-center text-slate-500">Không có môn sinh nào trong CLB đã chọn.</td></tr>`;
-      renderDailyAttendanceStats();
+      renderDailyAttendanceStats();v7ApplyAttendanceMode();
     }
     function refreshAttendanceCells(entries){
       const m=getCurrentMonth(),today=dateVN(),sessions=getScheduleDatesForMonth(m,attendanceSchedule),byDay=new Map(sessions.map(x=>[x.key,x])),byId=new Map(appData.students.map(s=>[s.id,s])),rates=new Set();
@@ -2868,7 +2874,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     function configureCoachPayrollUI(){
       if(!allowed('admin'))return;
-      const tab=document.getElementById('tab-tuition');
+      const tab=document.getElementById('tab-payroll')||document.getElementById('tab-tuition');
       if(!tab||document.getElementById('coachPayrollSection'))return;
       const section=document.createElement('section');section.id='coachPayrollSection';
       section.className='bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200 dark:border-slate-700 space-y-4';
@@ -2929,7 +2935,7 @@ const THEME_KEY='vvn_theme_v6';
         </tr>`;
       }).join('')||'<tr><td colspan="10" class="p-6 text-center text-slate-500">Chưa có HLV trong tháng này. Bấm Thêm HLV để bắt đầu chấm công.</td></tr>';
       summary.innerHTML=[['Tổng phải chi',total,'text-vvnBlue dark:text-vvnYellow'],['Đã chi',paid,'text-emerald-600'],['Còn phải chi',total-paid,'text-rose-600']].map(([name,amount,cls])=>`<div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 p-3"><p class="text-xs text-slate-500 font-bold">${name}</p><p class="text-lg font-extrabold ${cls}">${formatVND(amount)}</p></div>`).join('');
-      renderBulkDateControls('coach');updateCoachPayBulkUI();
+      renderBulkDateControls('coach');updateCoachPayBulkUI();v7TagScrollTables();
       const cash=document.getElementById('coachPayCashNote');if(cash)cash.textContent='Chi HLV ghi sổ theo ngày chi trong tháng đang xem: '+formatVND(workCash)+'. Nếu trả công ở tháng sau, sổ quỹ ghi vào tháng thực tế chi.';
     }
     function ensureCoachPayDialog(){
@@ -3470,6 +3476,7 @@ const THEME_KEY='vvn_theme_v6';
         document.querySelector('.nav-tab-btn[data-tab="theory"]')?.remove();
         showToast('Chưa thể mở mục Lý thuyết. Các chức năng đăng nhập vẫn hoạt động.','warning');
       }
+      try{configureV7UI();}catch(e){console.error('Vovinam: V7 presentation unavailable',e);}
       try{
         const result=await api('me');showSession(result);
       }catch(e){
@@ -3481,3 +3488,164 @@ const THEME_KEY='vvn_theme_v6';
       // Text-only labels for controls missing a connected label.
       document.querySelectorAll('input:not([aria-label]),select:not([aria-label])').forEach(el=>{if(!el.id||el.type==='hidden')return;const label=el.parentElement.querySelector('label');if(label&&!label.htmlFor)label.htmlFor=el.id;else if(!label)el.setAttribute('aria-label',el.placeholder||el.id);});
     });
+
+    const V7_STYLES="/* Vovinam V7 — visual layer, no changes to persisted data. */\n:root{--v7-navy:#092744;--v7-deep:#071d35;--v7-blue:#18518a;--v7-gold:#f6c844;--v7-paper:#fff;--v7-bg:#f1f5fa;--v7-line:#e0e8f2;--v7-muted:#64748b;--v7-ink:#142d48;--v7-side:232px;--v7-header:74px}\nhtml.dark{--v7-paper:#152841;--v7-bg:#0a1729;--v7-line:#2b405b;--v7-muted:#a7b9d0;--v7-ink:#eaf2fc}\nbody.v7-ready{background:var(--v7-bg)!important;color:var(--v7-ink);font-family:Inter,-apple-system,BlinkMacSystemFont,\"Segoe UI\",Arial,sans-serif}\nbody.v7-ready #mainApp:not(.hidden){min-height:100dvh;overflow:clip}\nbody.v7-ready #mainApp header{background:var(--v7-deep)!important;border:0!important;box-shadow:0 3px 16px #071d3518;z-index:40;position:sticky;top:0}\nbody.v7-ready #mainApp header>div:first-child{height:var(--v7-header);min-height:var(--v7-header);max-width:none;padding:12px 24px;gap:16px}\n#v7Brand{gap:12px;min-width:0}\nbody.v7-ready #headerLogoWrap{height:44px;width:44px;border-color:var(--v7-gold);box-shadow:0 0 0 4px #f6c84414}\nbody.v7-ready #mainApp header h1{color:#fff!important;font-size:16px;letter-spacing:1px;font-weight:800;line-height:1.3}\nbody.v7-ready #headerRoleBadge{background:#f6c844!important;color:#102b49!important;border-radius:6px;padding:2px 7px;line-height:1.4}\n#v7HeaderActions{display:flex;align-items:center;gap:9px}\n#v7HeaderActions button{border:1px solid #ffffff19;background:#ffffff09;color:#d9e6f5;border-radius:10px;height:37px;width:37px;display:grid;place-items:center}\n#v7HeaderActions button:hover{background:#ffffff20;color:#fff}\n#v7HeaderActions button[title=\"Đăng xuất\"]:hover{background:#b91c1c}\nbody.v7-ready #globalMonthPicker{color:#eaf3fc!important;background:#ffffff0c!important;border:1px solid #ffffff27;border-radius:10px;padding:8px 10px;color-scheme:dark;min-height:37px;max-width:155px}\n#v7MenuButton{display:grid;place-items:center;background:#ffffff0d;color:#f6c844;border:1px solid #ffffff25;border-radius:9px;width:38px;height:38px;flex-shrink:0}\n#v7MenuButton svg{width:20px;height:20px}\n#v7MenuShade{position:fixed;inset:var(--v7-header) 0 0;background:#06162b8a;z-index:39;display:none}\nbody.v7-ready #mainApp #mainNav{position:fixed;left:0;top:var(--v7-header);bottom:0;width:var(--v7-side);height:auto;max-width:90vw;overflow-y:auto;overflow-x:hidden;background:linear-gradient(160deg,#0b2948,#0b223c)!important;border-top:1px solid #ffffff0c;box-shadow:1px 0 0 #071d3514;padding:17px 12px 24px;z-index:41}\nbody.v7-ready #mainApp .nav-inner{max-width:none!important;display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:0!important;overflow:visible}\nbody.v7-ready #mainApp .nav-inner:before{content:none!important}\nbody.v7-ready #mainApp .nav-tab-btn:not(.hidden){display:flex;width:100%;min-width:0;min-height:46px;gap:12px;align-items:center;padding:12px!important;border:1px solid transparent!important;box-shadow:none;text-align:left;border-radius:11px;color:#b6cbe1;font-size:13px!important;line-height:1.3;background:transparent;font-weight:660!important}\nbody.v7-ready #mainApp .nav-tab-btn svg{width:19px;height:19px;flex:none;stroke-width:1.8}\nbody.v7-ready #mainApp .nav-tab-btn:hover{background:#ffffff0b;color:#fff}\nbody.v7-ready #mainApp .nav-tab-btn[aria-current=\"page\"]:not(.hidden){color:#ffdc70!important;background:linear-gradient(90deg,#f6c8441f,#ffffff0c)!important;border-color:#f6c84431!important;box-shadow:inset 3px 0 0 var(--v7-gold)!important;font-weight:780!important}\n.v7-nav-group{padding:17px 12px 5px;font-size:10px;font-weight:800;letter-spacing:1.4px;color:#7995b3}\n.v7-nav-group:first-child{padding-top:8px}\nbody.v7-ready #mainApp[data-role=\"coach\"] .v7-nav-group:not([data-v7-group=\"work\"]){display:none}\nbody.v7-ready #mainApp:not([data-role=\"student\"]) main{width:calc(100% - var(--v7-side));max-width:1800px;margin:0 0 0 var(--v7-side);padding:27px 32px 40px;min-width:0;flex:1}\nbody.v7-ready #mainApp:not([data-role=\"student\"]) footer{margin-left:var(--v7-side)}\nbody.v7-ready #mainApp[data-role=\"student\"] main{max-width:840px;width:100%;margin-inline:auto;padding:25px 24px 36px}\nbody.v7-ready #mainApp[data-role=\"student\"] #studentPortalSection{max-width:740px}\nbody.v7-ready #mainApp[data-role=\"student\"] #v7MenuButton{display:none}\nbody.v7-ready #mainApp[data-role=\"student\"] #mainNav{display:none!important}\nbody.v7-ready #mainApp[data-role=\"student\"] footer{margin-left:0}\nbody.v7-ready #mainApp footer{background:transparent!important;border-color:var(--v7-line);color:var(--v7-muted)!important;padding:14px}\nbody.v7-ready #mainApp.v7-collapsed{--v7-side:74px}\nbody.v7-ready #mainApp.v7-collapsed #mainNav{padding-inline:10px}\nbody.v7-ready #mainApp.v7-collapsed .v7-nav-group{font-size:0;padding:9px 8px;border-top:1px solid #ffffff10;margin-top:5px}\nbody.v7-ready #mainApp.v7-collapsed .nav-tab-btn:not(.hidden){justify-content:center;padding:12px!important;width:54px;gap:0}\nbody.v7-ready #mainApp.v7-collapsed .v7-nav-label{display:none}\nbody.v7-ready .workspace-heading{gap:10px;min-width:0}\nbody.v7-ready .workspace-eyebrow{display:none}\nbody.v7-ready .workspace-heading h2{font-size:29px;font-weight:800;letter-spacing:-.9px;color:var(--v7-ink);line-height:1.2}\nbody.v7-ready .workspace-status{background:var(--v7-paper);border:1px solid var(--v7-line);padding:8px 12px;border-radius:99px;color:var(--v7-muted);white-space:normal;font-size:11px;box-shadow:none}\nbody.v7-ready #saveState::before{background:#159b72}\nbody.v7-ready #saveState[data-v7-sync=\"pending\"]::before{background:#d99b18}\nbody.v7-ready #saveState[data-v7-sync=\"error\"]::before{background:#d33c57}\nbody.v7-ready .demo-banner{background:transparent;border:0;padding:0!important;color:var(--v7-muted);font-size:12px;margin-top:9px!important}\nbody.v7-ready .demo-banner button{color:#2467a5;text-decoration:none}\n.dark body.v7-ready .demo-banner button{color:#9ac7fd}\nbody.v7-ready #mainApp main>.tab-panel,body.v7-ready #studentPortalSection{margin-top:22px!important;min-width:0}\nbody.v7-ready .tab-panel>div:not(.dashboard-hero):not(.grid),body.v7-ready .tab-panel>section:not(.hidden),body.v7-ready #studentPortalCard{border-color:var(--v7-line);border-radius:16px;box-shadow:0 2px 7px #15365808}\nbody.v7-ready .tab-panel>div.bg-white,body.v7-ready .tab-panel>section.bg-white{background:var(--v7-paper)!important}\nbody.v7-ready .dashboard-hero{background:linear-gradient(118deg,#092744 0%,#124a7c 68%,#1c5e8d 100%);min-height:136px;border-radius:18px;padding:26px 28px;position:relative;overflow:hidden;box-shadow:0 7px 20px #09274418;isolation:isolate}\nbody.v7-ready .dashboard-hero:after{width:270px;height:270px;opacity:.22;background:linear-gradient(135deg,#f6c844,transparent 75%);border-radius:46px;right:-60px;top:-130px;transform:rotate(32deg)}\nbody.v7-ready .dashboard-hero h2{font-size:25px;color:white;letter-spacing:-.45px}\nbody.v7-ready .dashboard-hero p{font-size:13px;color:#cddff1}\nbody.v7-ready .dashboard-hero button{border-radius:10px;background:var(--v7-gold);color:#0b2948;box-shadow:0 4px 12px #061b3230}\nbody.v7-ready .dashboard-hero button:hover{background:#ffda63}\n.v7-quick{display:flex;flex-wrap:wrap;gap:9px;align-items:center}\nbody.v7-ready .dashboard-hero .v7-quick button.v7-secondary{color:#e7f0fa;background:#ffffff13;border:1px solid #ffffff35;box-shadow:none}\nbody.v7-ready #kpiCards{gap:14px;grid-template-columns:repeat(4,minmax(0,1fr))}\nbody.v7-ready #kpiCards>div{border:1px solid var(--v7-line);border-radius:15px!important;background:var(--v7-paper);box-shadow:0 3px 12px #15365809!important;padding:16px!important;min-height:132px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}\nbody.v7-ready #kpiCards>div>div:first-child{font-size:12px!important;color:var(--v7-muted);display:flex;align-items:center;justify-content:space-between;gap:5px;text-transform:none;letter-spacing:0;line-height:1.35}\nbody.v7-ready #kpiCards>div>div:nth-child(2){font-size:clamp(18px,2vw,27px)!important;font-weight:800;line-height:1.15;overflow-wrap:anywhere;margin-top:9px!important;letter-spacing:-.8px}\n.v7-kpi-icon{width:34px;height:34px;flex:none;border-radius:10px;display:grid;place-items:center;color:var(--v7-accent);background:var(--v7-tint)}\n.v7-kpi-icon svg{height:18px;width:18px}\n.v7-kpi-hint{color:var(--v7-muted);font-size:11px;margin-top:7px}\n.v7-kpi-blue{--v7-accent:#1c61a3;--v7-tint:#e6f1fd}\n.v7-kpi-green{--v7-accent:#037b60;--v7-tint:#d9f6eb}\n.v7-kpi-gold{--v7-accent:#9b6506;--v7-tint:#fff3cb}\n.v7-kpi-red{--v7-accent:#bc3454;--v7-tint:#ffe6ed}\n.v7-kpi-purple{--v7-accent:#7346c3;--v7-tint:#eee8ff}\n.dark .v7-kpi-icon{background:#ffffff13;color:#bcd8f4}\n.v7-today{border:1px solid var(--v7-line);border-radius:16px;background:var(--v7-paper);padding:19px 20px;box-shadow:0 2px 10px #15365808}\n.v7-section-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:13px}\n.v7-section-heading h3{font-size:16px;font-weight:800;color:var(--v7-ink)}\n.v7-section-heading p{font-size:11px;color:var(--v7-muted);margin-top:3px}\n.v7-text-link{font-size:12px;font-weight:750;color:#1c61a3;white-space:nowrap;display:flex;align-items:center;gap:5px}\n.dark .v7-text-link{color:#aaccf5}\n.v7-text-link svg{width:15px;height:15px}\n#v7TodayCards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}\n.v7-day-metric{padding:12px;border:1px solid var(--v7-line);border-radius:12px;min-width:0;display:flex;flex-direction:column;gap:7px;background:var(--v7-bg)}\n.v7-day-metric .v7-kpi-icon{width:27px;height:27px;border-radius:8px}\n.v7-day-metric .v7-kpi-icon svg{width:15px;height:15px}\n.v7-day-metric strong{font-size:23px;line-height:1.15;font-weight:800;color:var(--v7-accent)}\n.dark .v7-day-metric strong{color:var(--v7-ink)}\n.v7-day-metric span:last-child{font-size:11px;font-weight:600;color:var(--v7-muted);line-height:1.3}\n.v7-note{font-size:11px;color:var(--v7-muted);margin-top:10px}\nbody.v7-ready #tab-dashboard>.grid:not(#kpiCards){grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}\nbody.v7-ready #tab-dashboard .grid>div.bg-white{border:1px solid var(--v7-line);background:var(--v7-paper)!important}\nbody.v7-ready #tab-dashboard .h-64{height:236px}\nbody.v7-ready #tuitionKpiCards>div:first-child{background:linear-gradient(125deg,#092744,#18558b)!important}\nbody.v7-ready #tuitionKpiCards>div:not(:first-child),body.v7-ready #coachPaySummary>div,body.v7-ready #gearProfitCards>div{border-color:var(--v7-line);border-radius:14px;background:var(--v7-paper)!important}\nbody.v7-ready #tuitionKpiCards>div,body.v7-ready #coachPaySummary>div{min-height:105px;min-width:0;overflow-wrap:anywhere}\nbody.v7-ready #mainApp input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not(#globalMonthPicker),body.v7-ready #mainApp select{border-color:#cbd7e5;border-radius:9px;min-height:34px;max-width:100%}\n.dark body.v7-ready #mainApp input:not([type=file]),.dark body.v7-ready #mainApp select{border-color:#39536f}\nbody.v7-ready #mainApp input[type=checkbox]{accent-color:#2467a5}\nbody.v7-ready #mainApp button:not(.nav-tab-btn){transition:background-color .12s,box-shadow .12s}\nbody.v7-ready #mainApp button:focus-visible,body.v7-ready #loginScreen button:focus-visible{outline:2px solid #4a96df;outline-offset:2px}\nbody.v7-ready #mainApp table{font-variant-numeric:tabular-nums;border-collapse:separate;border-spacing:0}\nbody.v7-ready #mainApp table thead th{font-size:11px!important;letter-spacing:.25px;font-weight:800;white-space:nowrap;background:#11395e!important;color:#f4f8ff!important;padding-top:12px!important;padding-bottom:12px!important}\nbody.v7-ready #mainApp table tbody td{font-size:12.5px!important;border-bottom:1px solid var(--v7-line);padding-top:11px!important;padding-bottom:11px!important}\nbody.v7-ready #mainApp table tbody tr:nth-child(even){background:#f7f9fc}\n.dark body.v7-ready #mainApp table tbody tr:nth-child(even){background:#1b304a}\nbody.v7-ready #mainApp table tbody tr:hover{background:#eaf2fc}\n.dark body.v7-ready #mainApp table tbody tr:hover{background:#263e5a}\nbody.v7-ready #mainApp .v7-table-scroll{overflow:auto;max-height:66vh;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#9eb4ca transparent}\nbody.v7-ready #mainApp .v7-table-scroll thead th{position:sticky;top:0;z-index:12}\nbody.v7-ready #mainApp #attendanceHeadRow th:first-child{z-index:15;left:0}\nbody.v7-ready #attendanceTableBody td:first-child{min-width:165px;max-width:245px;background:var(--v7-paper)!important;box-shadow:1px 0 0 var(--v7-line)}\nbody.v7-ready #attendanceTableBody button{height:35px;width:35px;border-radius:9px;font-size:13px;font-weight:800}\nbody.v7-ready #attendanceTableBody td{padding:5px!important}\nbody.v7-ready #attendanceTableBody td:first-child{padding:10px 12px!important}\nbody.v7-ready #attendanceTableBody button:not(:disabled):hover{box-shadow:0 0 0 2px #4a96df}\nbody.v7-ready #attendanceTableBody button:disabled{opacity:.42;cursor:not-allowed}\n#v7AttendanceMode{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--v7-line);background:var(--v7-paper);border-radius:13px}\n.v7-segment{display:flex;gap:3px;border-radius:10px;background:var(--v7-bg);padding:4px;max-width:100%}\n.v7-segment button{border-radius:8px;padding:8px 12px;color:var(--v7-muted);font-size:12px;font-weight:750;white-space:nowrap}\n.v7-segment button[aria-pressed=\"true\"]{background:#164e83;color:white;box-shadow:0 2px 5px #0c2c4d20}\n#v7AttendanceMode select{padding:6px 9px;font-size:12px;background:var(--v7-paper);border:1px solid var(--v7-line);color:var(--v7-ink)}\n#v7AttendanceMode label{font-size:12px;color:var(--v7-muted);font-weight:650;display:flex;align-items:center;gap:8px}\n#v7AttendanceMode .hidden{display:none!important}\n#attendanceHeadRow th.v7-day-hidden,#attendanceTableBody td.v7-day-hidden{display:none!important}\n#tab-attendance.v7-daily-mode #attendanceTableBody button{height:40px;width:46px;font-size:14px}\n#tab-attendance.v7-daily-mode #attendanceTableBody td:first-child{width:65%;max-width:none}\n#tab-attendance.v7-daily-mode #attendanceHeadRow th:first-child{width:65%}\n#tab-attendance.v7-daily-mode #attendanceTableBody td{min-width:68px}\nbody.v7-ready #studentPortalCard{border-radius:20px;overflow:hidden}\nbody.v7-ready #studentPortalCard>div:first-child{background:linear-gradient(125deg,#092744,#14548a)!important;padding:23px!important}\nbody.v7-ready #studentPortalCard>div:first-child h2{color:#ffda63;font-size:23px;letter-spacing:-.4px}\nbody.v7-ready #studentPortalCard>div:nth-child(2){padding:20px}\nbody.v7-ready #studentPortalCard>div:nth-child(2)>div{border-radius:15px}\n.v7-portal-fee{border-width:1px!important}\n.v7-portal-fee-exempt{background:#eef3fa!important;border-color:#d3deeb!important}\n.v7-portal-fee-exempt>div{color:#315473!important}\n.dark .v7-portal-fee-exempt{background:#263c56!important;border-color:#3a536e!important}\n.dark .v7-portal-fee-exempt>div{color:#d8e8f8!important}\nbody.v7-ready #loginScreen{background:radial-gradient(ellipse at 85% 16%,#23629966,transparent 44%),radial-gradient(ellipse at 15% 95%,#d7a82c20,transparent 40%),#071d35!important;padding:24px;min-height:100dvh}\nbody.v7-ready #loginScreen>div{max-width:850px;width:100%;background:var(--v7-paper);border-radius:24px;border:1px solid #ffffff22;border-top:0;box-shadow:0 30px 90px #0005;display:grid;grid-template-columns:42% 58%;overflow:hidden}\nbody.v7-ready #loginScreen>div>div:first-child{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;min-height:450px;background:linear-gradient(145deg,#0c335c,#09213b)!important;padding:38px 30px!important;overflow:hidden;border-right:5px solid var(--v7-gold)}\nbody.v7-ready #loginScreen>div>div:first-child:after{content:\"\";position:absolute;border:1px solid #f6c84460;background:linear-gradient(140deg,#f6c84419,transparent 65%);width:230px;height:230px;transform:rotate(30deg);border-radius:56px;right:-145px;bottom:-60px;z-index:-1}\nbody.v7-ready #loginLogoWrap{margin:0 0 23px!important;box-shadow:0 0 0 6px #f6c84416;width:76px;height:76px;border-color:var(--v7-gold)}\nbody.v7-ready #loginScreen h1{color:#ffda63;font-size:25px!important;line-height:1.24;text-transform:none;letter-spacing:-.5px}\nbody.v7-ready #loginScreen h1+p{color:#c8dcef;max-width:270px;line-height:1.6}\nbody.v7-ready #loginScreen>div>div:nth-child(2){padding:35px 34px!important;align-self:center;min-width:0}\nbody.v7-ready #loginScreen input{min-height:44px;font-size:14px!important}\nbody.v7-ready #loginScreen button[type=submit]{background:var(--v7-gold);color:#0c2949;font-weight:850;letter-spacing:.2px;border-radius:10px;min-height:45px}\nbody.v7-ready #loginScreen button[type=submit]:hover{background:#ffd85f}\nbody.v7-ready #loginTabAdmin,body.v7-ready #loginTabCoach,body.v7-ready #loginTabStudent{min-height:42px;font-size:12px!important;white-space:normal;line-height:1.2;padding-inline:5px}\n#v7LoginHeading{font-size:23px;letter-spacing:-.5px;font-weight:820;color:var(--v7-ink)}\nbody.v7-ready #loginHintBox{line-height:1.5}\n@media(max-width:1200px) and (min-width:1000px){body.v7-ready #kpiCards{grid-template-columns:repeat(2,minmax(0,1fr))}#v7TodayCards{grid-template-columns:repeat(3,minmax(0,1fr))}}\n@media(max-width:999px){\n body.v7-ready #mainApp:not([data-role=\"student\"]) main{width:100%;margin:0;padding:21px 16px 32px;max-width:none}\n body.v7-ready #mainApp:not([data-role=\"student\"]) footer{margin-left:0}\n body.v7-ready #mainApp #mainNav{width:248px;transform:translateX(-105%);transition:transform .2s ease}\n body.v7-ready #mainApp.v7-menu-open #mainNav{transform:translateX(0)}\n body.v7-ready #mainApp.v7-menu-open #v7MenuShade{display:block}\n body.v7-ready #mainApp.v7-collapsed .v7-nav-group{font-size:10px;border-top:0;padding:17px 12px 5px;margin-top:0}\n body.v7-ready #mainApp.v7-collapsed .nav-tab-btn:not(.hidden){width:100%;justify-content:flex-start;gap:12px}\n body.v7-ready #mainApp.v7-collapsed .v7-nav-label{display:inline}\n body.v7-ready #mainApp header>div:first-child{padding:10px 16px}\n body.v7-ready #kpiCards{grid-template-columns:repeat(2,minmax(0,1fr))}\n #v7TodayCards{grid-template-columns:repeat(3,minmax(0,1fr))}\n body.v7-ready #tab-dashboard>.grid:not(#kpiCards){grid-template-columns:1fr}\n body.v7-ready #mainApp .v7-table-scroll{max-height:64vh}\n}\n@media(max-width:600px){\n :root{--v7-header:106px}\n body.v7-ready #mainApp header>div:first-child{height:var(--v7-header);min-height:var(--v7-header);flex-wrap:wrap;gap:5px;padding:10px 13px;align-content:center}\n #v7Brand{width:100%;gap:9px}\n body.v7-ready #headerLogoWrap{width:36px;height:36px}\n body.v7-ready #mainApp header h1{font-size:13px;letter-spacing:.4px}\n #v7MenuButton{width:33px;height:33px}\n #v7HeaderActions{width:100%;justify-content:flex-end;gap:7px}\n body.v7-ready #globalMonthPicker{margin-right:auto;min-height:34px;max-width:150px;font-size:12px}\n #v7HeaderActions button{height:33px;width:33px}\n body.v7-ready #mainApp main,body.v7-ready #mainApp[data-role=\"student\"] main{padding:16px 12px 26px}\n body.v7-ready .workspace-heading h2{font-size:23px}\n body.v7-ready .workspace-status{padding:6px 8px;font-size:10px;max-width:42%;line-height:1.2}\n body.v7-ready .dashboard-hero{padding:20px;min-height:0;flex-direction:column;align-items:flex-start;gap:15px}\n body.v7-ready .dashboard-hero h2{font-size:21px}\n body.v7-ready .dashboard-hero button{padding:9px 11px;font-size:11px}\n .v7-quick{gap:6px}\n body.v7-ready #kpiCards{gap:9px}\n body.v7-ready #kpiCards>div{min-height:110px;padding:12px!important}\n body.v7-ready #kpiCards>div>div:first-child{font-size:11px!important}\n body.v7-ready #kpiCards>div>div:nth-child(2){font-size:20px!important}\n .v7-kpi-icon{height:29px;width:29px}\n .v7-kpi-hint{font-size:10px}\n .v7-today{padding:13px}\n #v7TodayCards{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}\n .v7-day-metric{padding:10px}\n .v7-section-heading h3{font-size:15px}\n body.v7-ready #mainApp #attendanceTableBody td:first-child{min-width:130px;max-width:170px}\n body.v7-ready #tab-attendance.v7-daily-mode #attendanceTableBody td:first-child{width:60%;max-width:none}\n #v7AttendanceMode{padding:10px;gap:8px}\n #v7AttendanceMode label{flex-wrap:wrap}\n body.v7-ready #studentPortalCard>div:first-child{padding:16px!important;align-items:flex-start;flex-wrap:wrap}\n body.v7-ready #studentPortalCard>div:first-child h2{font-size:20px}\n body.v7-ready #studentPortalCard>div:nth-child(2){padding:12px}\n body.v7-ready #loginScreen{padding:14px}\n body.v7-ready #loginScreen>div{grid-template-columns:1fr;border-radius:20px}\n body.v7-ready #loginScreen>div>div:first-child{min-height:auto;padding:23px!important;align-items:center;justify-content:center;text-align:center;border-right:0;border-bottom:4px solid var(--v7-gold)}\n body.v7-ready #loginLogoWrap{width:60px;height:60px;margin:0 0 13px!important}\n body.v7-ready #loginScreen h1{font-size:20px!important}\n body.v7-ready #loginScreen>div>div:nth-child(2){padding:21px!important}\n #v7LoginHeading{font-size:20px}\n body.v7-ready #mainApp main .tab-panel{margin-top:16px!important}\n}\n@media(prefers-reduced-motion:reduce){body.v7-ready *{scroll-behavior:auto!important;animation-duration:0s!important;transition-duration:0s!important}}\n@media print{body.v7-ready #mainApp,body.v7-ready #loginScreen{display:none!important}}\n";
+    // V7 presentation helpers. All data and actions still use the V6 domain/API.
+    let v7AttendanceMode='',v7AttendanceDay='';
+    const v7NavMeta={
+      dashboard:['Tổng quan','layout-dashboard','work'],students:['Môn sinh','users','work'],
+      attendance:['Điểm danh','calendar-check','work'],tuition:['Học phí','wallet','finance'],
+      payroll:['HLV & chấm công','contact-round','finance'],ledger:['Thu chi','book-open','finance'],
+      theory:['Tài liệu','folder-open','manage'],settings:['Cài đặt','settings','manage']
+    };
+    function v7SyncMenu(){
+      const app=document.getElementById('mainApp'),button=document.getElementById('v7MenuButton'),nav=document.getElementById('mainNav');
+      if(!app?.classList?.contains?.('v7-ready-app')||!button||!nav)return;
+      const desktop=window.matchMedia('(min-width:1000px)').matches,open=app.classList.contains('v7-menu-open'),family=app.dataset.role==='student';
+      nav.inert=family||(!desktop&&!open);nav.setAttribute('aria-hidden',String(nav.inert));
+      button.setAttribute('aria-expanded',String(!family&&(desktop?!app.classList.contains('v7-collapsed'):open)));
+    }
+    function v7CloseMenu(){
+      const app=document.getElementById('mainApp');
+      if(!app?.classList?.contains?.('v7-ready-app'))return;
+      const wasOpen=app.classList.contains('v7-menu-open');app.classList.remove('v7-menu-open');v7SyncMenu();
+      if(wasOpen&&app.contains(document.activeElement)&&document.getElementById('mainNav')?.contains(document.activeElement))document.getElementById('v7MenuButton')?.focus();
+    }
+    function v7ToggleMenu(){
+      if(busy)return;
+      const app=document.getElementById('mainApp'),button=document.getElementById('v7MenuButton');
+      if(!app||!button)return;
+      if(window.matchMedia('(min-width:1000px)').matches){
+        const collapsed=app.classList.toggle('v7-collapsed');
+        v7SyncMenu();try{localStorage.setItem('vvn_v7_sidebar',collapsed?'collapsed':'expanded');}catch{}
+      }else{
+        const open=app.classList.toggle('v7-menu-open');v7SyncMenu();
+        if(open)document.querySelector('#mainNav .nav-tab-btn[aria-current="page"]')?.focus();
+      }
+    }
+    function v7Panel(id){
+      const old=document.getElementById('tab-'+id);if(old)return old;
+      const panel=document.createElement('section');panel.id='tab-'+id;
+      panel.className='tab-panel hidden space-y-4 tab-animate';return panel;
+    }
+    function v7ConfigureFinance(){
+      const tuition=document.getElementById('tab-tuition'),nav=document.querySelector('#mainNav .nav-inner');
+      const ledger=document.getElementById('ledgerBalanceText')?.parentElement?.parentElement;
+      if(!tuition||!nav||!ledger||!tuition.contains(ledger))return;
+      const payroll=v7Panel('payroll'),ledgerPanel=v7Panel('ledger');
+      tuition.after(payroll,ledgerPanel);
+      const existing=document.getElementById('coachPayrollSection');if(existing)payroll.append(existing);
+      ledgerPanel.append(ledger);
+      const exportButton=tuition.querySelector('button[onclick="exportLedgerCSV()"]');
+      if(exportButton){exportButton.innerHTML='<i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Xuất Excel sổ quỹ';ledger.firstElementChild?.append(exportButton);}
+      const heading=tuition.querySelector('h2');if(heading)heading.innerHTML='<i data-lucide="wallet" class="w-5 h-5"></i> Quản lý học phí theo tháng';
+      let after=nav.querySelector('[data-tab="tuition"]');
+      for(const id of ['payroll','ledger']){
+        if(nav.querySelector('[data-tab="'+id+'"]'))continue;
+        const btn=document.createElement('button');btn.type='button';btn.dataset.tab=id;btn.className='nav-tab-btn';
+        btn.onclick=()=>switchMainTab(id);after?.after(btn);after=btn;
+      }
+    }
+    function v7ConfigureNav(){
+      const app=document.getElementById('mainApp'),nav=document.querySelector('#mainNav .nav-inner'),header=app?.querySelector('header>div:first-child');
+      if(!app||!nav||!header)return;
+      const brand=header.firstElementChild,actions=header.lastElementChild;
+      if(!brand||!actions||brand===actions)return;
+      brand.id='v7Brand';actions.id='v7HeaderActions';
+      const menu=document.createElement('button');menu.id='v7MenuButton';menu.type='button';menu.title='Thu gọn / mở menu';menu.setAttribute('aria-label','Mở hoặc thu gọn menu');menu.setAttribute('aria-controls','mainNav');menu.innerHTML='<i data-lucide="menu"></i>';menu.onclick=v7ToggleMenu;brand.prepend(menu);
+      const shade=document.createElement('div');shade.id='v7MenuShade';shade.setAttribute('aria-hidden','true');shade.onclick=()=>{v7CloseMenu();menu.focus();};app.append(shade);
+      try{if(localStorage.getItem('vvn_v7_sidebar')==='collapsed')app.classList.add('v7-collapsed');}catch{}
+      const groups={work:'QUẢN LÝ LỚP',finance:'TÀI CHÍNH',manage:'HỆ THỐNG'};
+      let last='';
+      for(const [id,[name,icon,group]] of Object.entries(v7NavMeta)){
+        const btn=nav.querySelector('[data-tab="'+id+'"]');if(!btn)continue;
+        if(group!==last){const label=document.createElement('p');label.className='v7-nav-group';label.dataset.v7Group=group;label.textContent=groups[group];nav.append(label);last=group;}
+        btn.innerHTML='<i data-lucide="'+icon+'"></i><span class="v7-nav-label">'+name+'</span>';btn.title=name;btn.setAttribute('aria-label',name);nav.append(btn);
+      }
+      app.classList.add('v7-ready-app');v7CloseMenu();
+      const media=window.matchMedia('(min-width:1000px)');if(media.addEventListener)media.addEventListener('change',v7CloseMenu);else media.addListener?.(v7CloseMenu);
+      document.addEventListener('keydown',e=>{if(e.key==='Escape'&&app.classList.contains('v7-menu-open')){e.stopPropagation();v7CloseMenu();menu.focus();}},true);
+      const save=document.getElementById('saveState');
+      if(save&&typeof MutationObserver!=='undefined'){
+        const update=()=>{const text=save.textContent.toLowerCase();save.dataset.v7Sync=/chưa lưu|lỗi|không/.test(text)?'error':/đang|chờ/.test(text)?'pending':'ok';};
+        new MutationObserver(update).observe(save,{childList:true,characterData:true,subtree:true});update();
+      }
+    }
+    function v7ConfigureDashboard(){
+      const hero=document.querySelector('#tab-dashboard .dashboard-hero'),cards=document.getElementById('kpiCards');if(!hero||!cards)return;
+      const add=hero.querySelector('button');if(add){const actions=document.createElement('div');actions.className='v7-quick';add.before(actions);actions.append(add);
+        for(const [tab,icon,label] of [['attendance','calendar-check','Điểm danh'],['tuition','wallet','Học phí']]){
+          const b=document.createElement('button');b.className='v7-secondary';b.type='button';b.innerHTML='<i data-lucide="'+icon+'" class="w-4 h-4"></i> '+label;b.onclick=()=>switchMainTab(tab);actions.append(b);
+        }
+      }
+      const today=document.createElement('section');today.id='v7Today';today.className='v7-today';
+      today.innerHTML='<div class="v7-section-heading"><div><h3>Tình hình tập luyện hôm nay</h3><p id="v7TodayDate"></p></div><button type="button" class="v7-text-link" onclick="switchMainTab(\'attendance\')">Điểm danh <i data-lucide="arrow-right"></i></button></div><div id="v7TodayCards"></div><p class="v7-note">Thống kê toàn bộ CLB từ các lượt điểm danh đã ghi nhận. HLV có ít nhất một buổi chấm công trong ngày.</p>';
+      cards.after(today);
+    }
+    function v7DailyCounts(day){
+      // The dashboard shows actual recorded status only, not assumed attendance or a planned headcount.
+      const counts={present:0,absent:0,excused:0,holiday:0,coaches:0};
+      if(!allowed('admin'))return counts;
+      for(const st of appData.students){
+        if(!canAttend(st,day)||(st.enrollmentDate&&st.enrollmentDate>day))continue;
+        const v=attendanceValue(st.id,day);
+        if(v==='C'||v==='T')counts.present++;else if(v==='V')counts.absent++;else if(v==='P')counts.excused++;else if(v==='L')counts.holiday++;
+      }
+      counts.coaches=coachDailyCount(day,'all');return counts;
+    }
+    function v7RenderDashboard(){
+      const wrap=document.getElementById('v7TodayCards');if(!wrap||!allowed('admin'))return;
+      const labels=document.getElementById('v7TodayDate'),day=dateVN(),c=v7DailyCounts(day);
+      if(labels)labels.textContent=new Date(day+'T12:00:00+07:00').toLocaleDateString('vi-VN',{weekday:'long',day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Asia/Ho_Chi_Minh'})+' · Tất cả CLB';
+      const cards=[['Có mặt',c.present,'user-check','green'],['Vắng mặt',c.absent,'user-x','red'],['Nghỉ có phép',c.excused,'calendar-heart','blue'],['Nghỉ lễ',c.holiday,'calendar-days','purple'],['HLV có mặt',c.coaches,'contact-round','gold']];
+      wrap.innerHTML=cards.map(([label,n,icon,tint])=>'<div class="v7-day-metric v7-kpi-'+tint+'"><span class="v7-kpi-icon"><i data-lucide="'+icon+'"></i></span><strong>'+n+'</strong><span>'+label+'</span></div>').join('');
+      const meta=[['users','blue','Toàn bộ hồ sơ'],['user-check','green','Trong tháng đang xem'],['wallet','gold','Đã xác nhận thu'],['circle-alert','red','Chưa thu trong tháng']];
+      const kpis=document.getElementById('kpiCards');if(kpis?.children)Array.from(kpis.children).forEach((el,i)=>{
+        const [icon,tint,hint]=meta[i]||meta[0];el.classList.add('v7-kpi-'+tint);
+        const label=el.firstElementChild;if(label)label.insertAdjacentHTML('beforeend','<span class="v7-kpi-icon"><i data-lucide="'+icon+'"></i></span>');
+        el.insertAdjacentHTML('beforeend','<p class="v7-kpi-hint">'+hint+'</p>');
+      });
+    }
+    function v7TagScrollTables(){
+      for(const id of ['studentsTableBody','attendanceTableBody','tuitionTableBody','coachPayTableBody','ledgerTableBody']){
+        const body=document.getElementById(id),wrap=body?.closest?.('table')?.parentElement;wrap?.classList?.add('v7-table-scroll');
+      }
+    }
+    function v7ConfigureAttendance(){
+      const body=document.getElementById('attendanceTableBody'),table=body?.closest('table'),wrap=table?.parentElement;if(!wrap)return;
+      const control=document.createElement('div');control.id='v7AttendanceMode';
+      control.innerHTML='<div class="v7-segment" aria-label="Kiểu xem điểm danh"><button type="button" id="v7DailyView" aria-pressed="false">Theo ngày</button><button type="button" id="v7MonthView" aria-pressed="true">Cả tháng</button></div><label id="v7DayLabel" class="hidden">Ngày hiển thị <select id="v7DayPick" aria-label="Ngày hiển thị điểm danh"></select></label>';
+      wrap.before(control);
+      document.getElementById('v7DailyView').onclick=()=>{v7AttendanceMode='day';v7ApplyAttendanceMode();};
+      document.getElementById('v7MonthView').onclick=()=>{v7AttendanceMode='month';v7ApplyAttendanceMode();};
+      document.getElementById('v7DayPick').onchange=e=>{v7AttendanceDay=e.target.value;v7ApplyAttendanceMode();};
+    }
+    function v7ApplyAttendanceMode(){
+      const pick=document.getElementById('v7DayPick'),head=document.getElementById('attendanceHeadRow'),body=document.getElementById('attendanceTableBody'),panel=document.getElementById('tab-attendance');
+      if(!pick||!head?.children||!body?.rows||!panel)return;
+      if(!v7AttendanceMode)v7AttendanceMode=window.matchMedia('(max-width:700px)').matches?'day':'month';
+      const sessions=getScheduleDatesForMonth(getCurrentMonth(),attendanceSchedule),available=sessions.filter(s=>s.key<=dateVN());
+      if(!available.some(s=>s.key===v7AttendanceDay))v7AttendanceDay=available.at(-1)?.key||'';
+      const daily=v7AttendanceMode==='day'&&!!v7AttendanceDay,index=sessions.findIndex(s=>s.key===v7AttendanceDay)+1;
+      pick.innerHTML=available.map(s=>'<option value="'+s.key+'">'+s.dayLabel+' '+s.dateLabel+'</option>').join('')||'<option value="">Chưa đến ngày học</option>';pick.value=v7AttendanceDay;
+      document.getElementById('v7DayLabel').classList.toggle('hidden',v7AttendanceMode!=='day');
+      document.getElementById('v7DailyView').setAttribute('aria-pressed',String(v7AttendanceMode==='day'));
+      document.getElementById('v7MonthView').setAttribute('aria-pressed',String(v7AttendanceMode==='month'));
+      panel.classList.toggle('v7-daily-mode',daily);
+      Array.from(head.children).forEach((cell,i)=>cell.classList.toggle('v7-day-hidden',daily&&i>0&&i<=sessions.length&&i!==index));
+      for(const row of body.rows)if(row.cells.length===sessions.length+2)Array.from(row.cells).forEach((cell,i)=>cell.classList.toggle('v7-day-hidden',daily&&i>0&&i<=sessions.length&&i!==index));
+      // The day picker is visual only: it never changes bulk selections or attendance statuses.
+    }
+    function configureV7UI(){
+      if(document.getElementById('v7Styles'))return;
+      const style=document.createElement('style');style.id='v7Styles';style.textContent=V7_STYLES;document.head.append(style);
+      document.body.classList.add('v7-ready');
+      const login=document.getElementById('loginScreen'),title=login?.querySelector('h1');
+      if(title)title.textContent='Hệ thống quản lý môn sinh Vovinam';
+      if(login?.firstElementChild?.children[1]){
+        const h=document.createElement('h2');h.id='v7LoginHeading';h.textContent='Đăng nhập';login.firstElementChild.children[1].prepend(h);
+      }
+      v7ConfigureFinance();v7ConfigureNav();v7ConfigureDashboard();v7ConfigureAttendance();v7TagScrollTables();
+      const month=document.getElementById('globalMonthPicker');if(month)month.setAttribute('aria-label','Tháng quản lý');
+      document.title='Vovinam Manager | Quản lý võ đường';
+    }

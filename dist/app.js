@@ -110,7 +110,7 @@ const THEME_KEY='vvn_theme_v6';
       const e=mk(22),count=Object.keys(parts).length;e.u32(0,0x06054b50);e.u16(8,count);e.u16(10,count);e.u32(12,centralSize);e.u32(16,offset);
       return new Blob([...locals,...centrals,e.b],{type:XLSX_MIME});
     }
-    function makeTableXlsx(rows,{sheetName='Dữ liệu',widths=[],dateCols=[],moneyCols=[],percentCols=[],centerCols=[],textCols=[],freezeCols=0}={}){
+    function makeTableXlsx(rows,{sheetName='Dữ liệu',widths=[],dateCols=[],moneyCols=[],percentCols=[],centerCols=[],textCols=[],freezeCols=0,returnParts=false,templateMode=false}={}){
       if(!Array.isArray(rows)||!rows.length||!Array.isArray(rows[0])||!rows[0].length)throw Error('Không có tiêu đề để xuất.');
       const count=rows[0].length;if(count>256||rows.length>100001)throw Error('Bảng quá lớn. Hãy thu hẹp phạm vi dữ liệu.');
       const sets=[dateCols,moneyCols,percentCols,centerCols,textCols].map(a=>new Set(a));
@@ -130,7 +130,7 @@ const THEME_KEY='vvn_theme_v6';
           const inline=(v,style)=>'<c r="'+addr+'" s="'+style+'" t="inlineStr"><is><t xml:space="preserve">'+xlsxText(v)+'</t></is></c>';
           const number=(v,style)=>'<c r="'+addr+'" s="'+style+'"><v>'+v+'</v></c>';
           if(ri===0)return inline(value,1);
-          if(value===undefined||value===null||value==='')return '';
+          if(value===undefined||value===null||value==='')return templateMode?'<c r="'+addr+'" s="'+(forcedText.has(ci)?2:dates.has(ci)?5:moneyValues.has(ci)?3:0)+'"/>':'';
           if(forcedText.has(ci))return inline(value,2);
           if(dates.has(ci)){const serial=xlsxDateSerial(value);return serial===null?inline(value,2):number(serial,5);}
           if(typeof value==='number'&&Number.isFinite(value)){
@@ -145,13 +145,14 @@ const THEME_KEY='vvn_theme_v6';
       const sheet=decl+'<worksheet xmlns="'+ns+'" xmlns:r="'+rel+'"><dimension ref="A1:'+end+'"/><sheetViews><sheetView workbookViewId="0" showGridLines="1"><pane'+pane+' ySplit="1" topLeftCell="'+top+'" activePane="'+active+'" state="frozen"/><selection pane="'+active+'" activeCell="'+top+'" sqref="'+top+'"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>'+cols+'</cols><sheetData>'+sheetRows+'</sheetData><autoFilter ref="A1:'+end+'"/></worksheet>';
       const styles=decl+'<styleSheet xmlns="'+ns+'"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="#,##0"/></numFmts><fonts count="2"><font><sz val="11"/><color rgb="FF172B4D"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0C2E52"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFFFFFFF"/></left><right style="thin"><color rgb="FFFFFFFF"/></right><top style="thin"><color rgb="FFFFFFFF"/></top><bottom style="thin"><color rgb="FFFFFFFF"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="9" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
       const safeName=String(sheetName).replace(/[\\/?*\[\]:]/g,' ').slice(0,31)||'Dữ liệu';
-      return xlsxZip({
+      const parts={
         '[Content_Types].xml':decl+'<Types xmlns="'+ct+'"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
         '_rels/.rels':decl+'<Relationships xmlns="'+pack+'"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>',
         'xl/workbook.xml':decl+'<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><workbookPr date1904="0"/><bookViews><workbookView/></bookViews><sheets><sheet name="'+xlsxText(safeName)+'" sheetId="1" r:id="rId1"/></sheets></workbook>',
         'xl/_rels/workbook.xml.rels':decl+'<Relationships xmlns="'+pack+'"><Relationship Id="rId1" Type="'+rel+'/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="'+rel+'/styles" Target="styles.xml"/></Relationships>',
         'xl/styles.xml':styles,'xl/worksheets/sheet1.xml':sheet
-      });
+      };
+      return returnParts?parts:xlsxZip(parts);
     }
     function downloadExcelTable(name,rows,options){
       let url,anchor;
@@ -199,6 +200,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     function showSession(result){acceptSnapshot(result);renderLogos();if(currentSession.mustChange)lockPasswordScreen();else enterApp();}
     function clearLocalSession(){
+      clearStudentResetDialog();
       resetAttendanceQueue();setBulkDays('student',[]);attendanceStatsMonth='';document.getElementById('priorEnrollmentPayments')?.remove?.();
       document.getElementById('leaveDialog')?.close();
       const dateDialog=document.getElementById('tuitionDateDialog');if(dateDialog?.open)dateDialog.close();tuitionDateEdit=null;
@@ -1171,7 +1173,7 @@ const THEME_KEY='vvn_theme_v6';
 
     // Read ordinary .xlsx files in the browser, without external CDN scripts.
     // Limit ZIP records and decompressed XML, and never evaluate cell formulas.
-    async function readStudentXlsx(file) {
+    async function readStudentXlsx(file,requiredSheet='') {
       const bytes=new Uint8Array(await file.arrayBuffer()), view=new DataView(bytes.buffer);
       const u16=p=>view.getUint16(p,true),u32=p=>view.getUint32(p,true);
       const decoder=new TextDecoder('utf-8',{fatal:true});
@@ -1213,8 +1215,8 @@ const THEME_KEY='vvn_theme_v6';
       }
       const all=(root,tag)=>Array.from(root.getElementsByTagNameNS('*',tag));
       const wb=await xml('xl/workbook.xml'),rels=await xml('xl/_rels/workbook.xml.rels');
-      const sheets=all(wb,'sheet'),chosen=sheets.find(s=>normalizeVN(s.getAttribute('name'))==='mon sinh')||sheets[0];
-      if(!chosen)invalid();
+      const sheets=all(wb,'sheet'),chosen=requiredSheet?sheets.find(s=>normalizeVN(s.getAttribute('name'))===normalizeVN(requiredSheet)):(sheets.find(s=>normalizeVN(s.getAttribute('name'))==='mon sinh')||sheets[0]);
+      if(!chosen){if(requiredSheet)throw Error('Thiếu sheet '+requiredSheet+'. Hãy dùng đúng file mẫu tổng hợp.');invalid();}
       const relId=chosen.getAttribute('r:id')||chosen.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
       const rel=all(rels,'Relationship').find(r=>r.getAttribute('Id')===relId&&r.getAttribute('Type')?.endsWith('/worksheet')&&r.getAttribute('TargetMode')!=='External');
       if(!rel)invalid();
@@ -1629,6 +1631,202 @@ const THEME_KEY='vvn_theme_v6';
       addField('stuBeltDate','stuEnrollmentDate','Ngày vào học','date','Không bắt buộc');
       const enrollment=document.getElementById('stuEnrollmentDate');if(enrollment){enrollment.min='1900-01-01';enrollment.max=dateVN();}
       const gender=document.getElementById('stuGender');if(gender&&!Array.from(gender.options).some(o=>o.value===''))gender.add(new Option('Chưa xác định',''),0);
+    }
+
+
+    // A two-sheet, data-free template. Format codes/phones as text before typing.
+    const RESET_FEE_HEADERS=['Mã số','Tháng học','Học phí gốc','Miễn giảm','Số tiền đã thu','Ngày đóng','Trạng thái'];
+    function makeStudentResetWorkbook(){
+      const blank=(headers,count)=>[headers,...Array.from({length:count},()=>headers.map(()=>''))];
+      const pupils=makeTableXlsx(blank(STUDENT_HEADERS,200),{sheetName:'Môn sinh',widths:[16,30,16,20,38,21,21,35,18,22,16,18,17,17,14,26,18],dateCols:[2,10,16],moneyCols:[12,13],textCols:[0,3,5,6,15],freezeCols:2,returnParts:true,templateMode:true});
+      const fees=makeTableXlsx(blank(RESET_FEE_HEADERS,500),{sheetName:'Học phí',widths:[16,17,19,19,20,18,18],textCols:[0,1,6],dateCols:[5],moneyCols:[2,3,4],freezeCols:1,returnParts:true,templateMode:true});
+      pupils['xl/worksheets/sheet2.xml']=fees['xl/worksheets/sheet1.xml'];
+      pupils['[Content_Types].xml']=pupils['[Content_Types].xml'].replace('</Types>','<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
+      pupils['xl/workbook.xml']=pupils['xl/workbook.xml'].replace('</sheets>','<sheet name="Học phí" sheetId="2" r:id="rId3"/></sheets>');
+      pupils['xl/_rels/workbook.xml.rels']=pupils['xl/_rels/workbook.xml.rels'].replace('</Relationships>','<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>');
+      return xlsxZip(pupils);
+    }
+    function downloadResetFile(blob,name){
+      const url=URL.createObjectURL(blob),a=document.createElement('a');
+      try{a.href=url;a.download=name;a.style.display='none';document.body.append(a);a.click();}
+      finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+    }
+    function downloadStudentResetTemplate(){
+      if(!guard('admin')||busy)return;
+      try{downloadResetFile(makeStudentResetWorkbook(),'Mau_Nhap_Lai_Mon_Sinh_Va_Hoc_Phi.xlsx');showToast('Đã tạo file mẫu tổng hợp (2 sheet).');}
+      catch(e){showToast(e.message,'error');}
+    }
+    function resetImportMonth(value,date1904){
+      let s=String(value??'').trim(),m,y,match;
+      if((match=s.match(/^(20\d{2})[-/](\d{1,2})$/))){[,y,m]=match;}
+      else if((match=s.match(/^(\d{1,2})[-/](20\d{2})$/))){[,m,y]=match;}
+      else if(typeof value==='number'||/^20\d{2}-\d{2}-\d{2}/.test(s)){
+        // Excel sometimes stores MM/YYYY as a true date; do not reject future
+        // months because an actual payment may have been made in advance.
+        if(typeof value==='number'){
+          if(!Number.isInteger(value)||value<=60||value>100000)throw Error('tháng học không hợp lệ');
+          s=new Date(Date.UTC(date1904?1904:1899,date1904?0:11,date1904?1:30)+value*86400000).toISOString().slice(0,10);
+        }else{s=s.slice(0,10);}
+        const d=new Date(s+'T00:00:00Z');
+        if(!Number.isFinite(+d)||d.toISOString().slice(0,10)!==s)throw Error('tháng học không hợp lệ');
+        [y,m]=s.split('-');
+      }else throw Error('tháng học phải là MM/YYYY');
+      const key=y+'-'+m.padStart(2,'0');
+      if(!/^20\d{2}-(0[1-9]|1[0-2])$/.test(key))throw Error('tháng học không hợp lệ');
+      return key;
+    }
+    function prepareResetFees(rows,date1904,students){
+      if(!rows.length||rows[0].rowNo!==1)throw Error('Sheet Học phí phải có tiêu đề ở dòng 1.');
+      const aliases=[['maso','mamonsinh'],['thanghoc','thanghocphi'],['hocphigoc','hocphi'],['miengiam'],['sotiendathu','sotien','sotiendadong'],['ngaydong','ngaythu','ngaydonghocphi'],['trangthai','trangthaithu']];
+      const headers=rows[0].cells.map(studentImportKey);
+      const cols=aliases.map(a=>headers.findIndex(h=>a.includes(h)));
+      if(cols.some(i=>i<0)||aliases.some(a=>headers.filter(h=>a.includes(h)).length!==1))throw Error('Sheet Học phí thiếu hoặc trùng tiêu đề. Dùng đúng file mẫu.');
+      const byCode=new Map(students.map(st=>[st.studentCode.toLowerCase(),st])),seen=new Set(),fees=[],errors=[];
+      const feeNum=(value,fallback)=>{
+        if(value==null||value===''){if(fallback!==undefined)return fallback;throw Error('thiếu số tiền đã thu');}
+        let s=String(value).trim();
+        if(/^\d{1,3}([., ]\d{3})+$/.test(s))s=s.replace(/[., ]/g,'');
+        if(!/^\d+$/.test(s)||!Number.isSafeInteger(+s)||+s>1e9)throw Error('số tiền phải là số nguyên không âm');
+        return +s;
+      };
+      for(const {rowNo,cells} of rows.slice(1)){
+        if(!cells.some(v=>v!=null&&v!==''))continue;
+        try{
+          if(cells.some(v=>v&&typeof v==='object'))throw Error('không dùng công thức hoặc ô lỗi');
+          const [code,monthValue,base,discountValue,received,dayValue,status]=cols.map(i=>cells[i]??'');
+          const st=byCode.get(String(code).trim().toLowerCase());
+          if(!st)throw Error('mã môn sinh không có trong sheet Môn sinh');
+          const month=resetImportMonth(monthValue,date1904);
+          if(st.enrollmentDate&&month<st.enrollmentDate.slice(0,7))throw Error('tháng học phí trước tháng vào học');
+          const key=st.id+'|'+month;if(seen.has(key))throw Error('trùng mã môn sinh và tháng học phí');
+          const state=normalizeVN(status),paid=['da thu','da dong'].includes(state);
+          if(!paid&&!['chua thu','chua dong'].includes(state))throw Error('trạng thái phải là Đã thu hoặc Chưa thu');
+          const baseFee=feeNum(base,st.baseFee),discount=feeNum(discountValue,st.discount),amount=baseFee-discount;
+          if(amount<0)throw Error('miễn giảm vượt học phí gốc');
+          const cash=feeNum(received,paid?undefined:0),paidAt=studentImportDate(dayValue,false,date1904);
+          if(paid&&(!/^20\d{2}-/.test(paidAt)||cash<=0||cash!==amount))throw Error('Đã thu cần ngày đóng, số tiền dương khớp học phí gốc trừ miễn giảm');
+          if(!paid&&(cash!==0||paidAt))throw Error('Chưa thu phải để trống ngày đóng, số tiền đã thu bằng 0 hoặc để trống');
+          fees.push({studentCode:st.studentCode,month,baseFee,discount,amount,paid,paidAt});seen.add(key);
+        }catch(e){errors.push('Học phí · dòng '+rowNo+': '+e.message);}
+      }
+      return {fees,errors};
+    }
+    async function readStudentResetWorkbook(file){
+      if(!/\.xlsx$/i.test(file.name)||file.size>25*1024*1024)throw Error('Chọn file .xlsx tối đa 25 MB.');
+      const a=await readStudentXlsx(file,'Môn sinh'),b=await readStudentXlsx(file,'Học phí');
+      // Reject incomplete column sets rather than silently defaulting missing columns.
+      const headers=a.rows[0]?.cells.map(studentImportKey)||[];
+      if(STUDENT_HEADERS.some(h=>headers.filter(x=>x===studentImportKey(h)).length!==1))throw Error('Sheet Môn sinh thiếu hoặc trùng tiêu đề. Hãy dùng đúng file mẫu tổng hợp.');
+      const students=prepareStudentImport(a.rows,a.date1904,[]);
+      const fee=prepareResetFees(b.rows,b.date1904,students.added);
+      const errors=[...students.errors.map(e=>'Môn sinh · '+e),...fee.errors];
+      // Explicit replacement always uses a complete, non-empty workbook.
+      if(!students.added.length)errors.unshift('Sheet Môn sinh chưa có dữ liệu hợp lệ.');
+      return {students:students.added,fees:fee.fees,errors};
+    }
+
+    let studentResetDraft=null,studentResetSequence=0;
+    const resetEl=id=>document.getElementById(id);
+    function clearStudentResetDialog(){
+      studentResetSequence++;studentResetDraft=null;
+      const d=resetEl('studentResetDialog');if(d?.open)d.close();
+      for(const id of ['studentResetPassword','studentResetConfirm','studentResetFile']){const el=resetEl(id);if(el)el.value='';}
+      const ack=resetEl('studentResetAck');if(ack)ack.checked=false;
+      for(const id of ['studentResetPreview','studentResetError','studentResetBackupStatus']){const el=resetEl(id);if(el)el.textContent='';}
+    }
+    function configureStudentResetUI(){
+      const tab=resetEl('tab-students');if(!tab||resetEl('studentResetCard'))return;
+      const card=document.createElement('section');card.id='studentResetCard';
+      card.className='bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-700 shadow-sm space-y-3';
+      card.innerHTML=`<div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-extrabold text-vvnBlue dark:text-vvnYellow flex items-center gap-2"><i data-lucide="database" class="w-5 h-5"></i> Nhập lại toàn bộ dữ liệu môn sinh</h3><p class="text-xs text-slate-500 mt-1">File Excel 2 sheet: Môn sinh và Học phí. Chỉ Admin được reset.</p></div><div class="flex flex-wrap gap-2"><button type="button" onclick="downloadStudentResetTemplate()" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-white text-xs font-bold">Tải mẫu tổng hợp</button><button type="button" onclick="openStudentResetDialog('replace')" class="px-3 py-2 rounded-xl bg-vvnBlue text-vvnYellow text-xs font-extrabold">Reset + nhập Excel</button><button type="button" onclick="openStudentResetDialog('empty')" class="px-3 py-2 rounded-xl text-xs font-bold bg-rose-100 text-rose-700">Reset trống</button></div></div>`;
+      tab.firstElementChild.after(card);
+      const d=document.createElement('dialog');d.id='studentResetDialog';d.className='rounded-2xl p-0 w-[min(96vw,720px)] max-w-full max-h-[90vh] overflow-auto bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 shadow-2xl border border-slate-200 dark:border-slate-700';
+      d.innerHTML=`<div class="p-5 space-y-4"><div class="flex items-start justify-between gap-3"><div><h2 class="text-xl font-extrabold text-vvnBlue dark:text-vvnYellow" id="studentResetTitle"></h2><p id="studentResetExisting" class="mt-1 text-sm text-slate-500"></p></div><button type="button" id="studentResetClose" class="rounded-lg bg-slate-100 text-slate-700 px-3 py-2 font-bold" onclick="clearStudentResetDialog()" aria-label="Đóng">✕</button></div><div class="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 p-3 text-sm"><b>Cảnh báo: không thể hoàn tác trực tiếp.</b> Xóa hồ sơ, điểm danh, lịch sử học phí và trạng thái của tất cả môn sinh; khóa tài khoản môn sinh/phụ huynh cũ. Giữ Admin, HLV, chấm công HLV, thu chi khác, tài liệu, logo và ngân hàng.</div><fieldset id="studentResetFields" class="space-y-3"><div id="studentResetFileSection" class="space-y-2"><label for="studentResetFile" class="block text-sm font-bold">1. Chọn file Excel tổng hợp</label><input type="file" id="studentResetFile" accept=".xlsx" class="block max-w-full text-sm" onchange="previewStudentResetFile(event)"/><p class="text-xs text-slate-500">Mã môn sinh phải khớp giữa 2 sheet. Mỗi mã/tháng chỉ có 1 dòng. Không nhập công thức. Nếu không có lịch sử học phí, giữ nguyên tiêu đề sheet Học phí.</p></div><div id="studentResetPreview" class="rounded-xl bg-slate-50 dark:bg-slate-900 p-3 text-sm" aria-live="polite"></div><div id="studentResetError" class="text-sm text-rose-700 dark:text-rose-300 whitespace-pre-line max-h-48 overflow-auto" role="alert"></div><div class="border-t border-slate-200 dark:border-slate-700 pt-3 space-y-2"><button type="button" id="studentResetBackup" onclick="backupStudentReset()" class="px-3 py-2 rounded-xl bg-amber-100 text-amber-900 font-bold text-sm disabled:opacity-50">Tải sao lưu JSON trước khi reset</button><p id="studentResetBackupStatus" class="text-xs text-slate-500" aria-live="polite"></p><label class="flex items-start gap-2 text-sm"><input id="studentResetAck" type="checkbox" class="mt-1" onchange="updateStudentResetControls()"/> Tôi đã kiểm tra file sao lưu tải về và hiểu tài khoản cũ phải cấp lại. JSON không chứa mật khẩu; không thể khôi phục toàn bộ tài khoản từ file này.</label></div><label class="block text-sm font-bold" for="studentResetConfirm">Gõ đúng RESET MON SINH</label><input id="studentResetConfirm" type="text" autocomplete="off" oninput="updateStudentResetControls()" placeholder="RESET MON SINH" class="w-full rounded-xl px-3 py-2 border bg-white dark:bg-slate-900"/><label class="block text-sm font-bold" for="studentResetPassword">Mật khẩu Admin hiện tại</label><input id="studentResetPassword" type="password" autocomplete="current-password" maxlength="128" oninput="updateStudentResetControls()" class="w-full rounded-xl px-3 py-2 border bg-white dark:bg-slate-900"/><div class="flex justify-end gap-2"><button type="button" onclick="clearStudentResetDialog()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">Hủy</button><button type="button" id="studentResetSubmit" onclick="commitStudentReset()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-50" disabled>Xác nhận reset</button></div></fieldset></div>`;
+      document.body.append(d);
+      d.addEventListener('cancel',e=>{e.preventDefault();if(!studentResetDraft?.working)clearStudentResetDialog();});
+    }
+    function updateStudentResetControls(){
+      const d=studentResetDraft;if(!d)return;
+      const ok=d.valid&&d.owner===currentSession?.id&&d.revision===revision;
+      resetEl('studentResetFields').disabled=!!d.working;
+      resetEl('studentResetClose').disabled=!!d.working;
+      resetEl('studentResetBackup').disabled=!ok||d.working;
+      resetEl('studentResetAck').disabled=d.backupRevision!==d.revision;
+      resetEl('studentResetSubmit').disabled=!(ok&&!d.working&&d.backupRevision===d.revision&&resetEl('studentResetAck').checked&&resetEl('studentResetConfirm').value==='RESET MON SINH'&&resetEl('studentResetPassword').value.length);
+    }
+    function renderStudentResetPreview(){
+      const d=studentResetDraft;if(!d)return;
+      const paid=d.fees.filter(f=>f.paid);
+      resetEl('studentResetPreview').innerHTML=d.valid?`<div class="grid grid-cols-2 sm:grid-cols-3 gap-2"><div><span class="block text-xs text-slate-500">Môn sinh mới</span><b class="text-lg">${d.students.length}</b></div><div><span class="block text-xs text-slate-500">Khoản đã thu</span><b class="text-lg">${paid.length}</b></div><div><span class="block text-xs text-slate-500">Tổng đã thu</span><b class="text-lg text-emerald-700">${formatVND(paid.reduce((n,f)=>n+f.amount,0))}</b></div></div><p class="text-xs mt-2">Khoản chưa thu: ${d.fees.length-paid.length} · Điểm danh sẽ bắt đầu trống.</p>`:(d.working?'Đang kiểm tra file…':'Chưa có file Excel hợp lệ.');
+      if(d.valid&&d.mode==='replace'&&d.students.length){
+        const preview=d.students.slice(0,4).map(st=>'<li>'+esc(st.studentCode+' · '+st.name+' · '+st.clb)+'</li>').join('');
+        const feePreview=paid.slice(0,4).map(f=>'<li>'+esc(f.studentCode+' · '+f.month.split('-').reverse().join('/')+' · '+formatVND(f.amount)+' · Đóng '+f.paidAt.split('-').reverse().join('/'))+'</li>').join('');
+        resetEl('studentResetPreview').insertAdjacentHTML('beforeend','<div class="border-t border-slate-200 dark:border-slate-700 mt-3 pt-2 space-y-2"><div><b class="text-xs">Ví dụ hồ sơ mới</b><ul class="text-xs space-y-1 mt-1">'+preview+'</ul></div>'+(feePreview?'<div><b class="text-xs">Ví dụ học phí đã đóng</b><ul class="text-xs space-y-1 mt-1">'+feePreview+'</ul></div>':'')+'</div>');
+      }
+      resetEl('studentResetError').textContent=(d.errors||[]).slice(0,30).join('\n')+((d.errors||[]).length>30?'\n… và '+(d.errors.length-30)+' lỗi khác.':'');
+      updateStudentResetControls();
+    }
+    function openStudentResetDialog(mode){
+      if(!guard('admin')||busy||attendanceHasPending())return showToast('Hãy lưu xong mọi thay đổi trước khi reset.','warning');
+      if(!['empty','replace'].includes(mode))return;
+      configureStudentResetUI();clearStudentResetDialog();
+      studentResetDraft={mode,owner:currentSession.id,revision,students:[],fees:[],errors:[],valid:mode==='empty',backupRevision:null,working:false};
+      resetEl('studentResetTitle').textContent=mode==='replace'?'Reset + nhập dữ liệu từ Excel':'Reset trống toàn bộ môn sinh';
+      const previousPaid=Object.values(appData.tuition||{}).flatMap(Object.values).filter(f=>f.paid);
+      resetEl('studentResetExisting').textContent='Hiện có '+appData.students.length+' môn sinh · '+previousPaid.length+' khoản đã thu ('+formatVND(previousPaid.reduce((n,f)=>n+money(f.amount),0))+'). Áp dụng tất cả CLB, không phụ thuộc bộ lọc.';
+      resetEl('studentResetFileSection').classList.toggle('hidden',mode==='empty');
+      resetEl('studentResetSubmit').textContent=mode==='replace'?'Xóa cũ và nhập dữ liệu mới':'Xóa toàn bộ môn sinh';
+      renderStudentResetPreview();resetEl('studentResetDialog').showModal();
+    }
+    async function previewStudentResetFile(e){
+      const d=studentResetDraft,file=e.target.files?.[0];if(!d||d.mode!=='replace'||d.working||!file)return;
+      const seq=++studentResetSequence;
+      d.valid=false;d.working=true;d.students=[];d.fees=[];d.errors=[];d.backupRevision=null;resetEl('studentResetAck').checked=false;resetEl('studentResetBackupStatus').textContent='';
+      renderStudentResetPreview();
+      try{
+        const result=await readStudentResetWorkbook(file);
+        if(studentResetDraft!==d||studentResetSequence!==seq)return;
+        Object.assign(d,result);d.valid=!d.errors.length;
+        // Match server request limits before any destructive request.
+        if(new TextEncoder().encode(JSON.stringify({students:d.students,fees:d.fees})).length>2_600_000){d.valid=false;d.errors.push('File quá lớn cho phiên bản này. Chưa có dữ liệu nào bị xóa.');}
+      }catch(err){if(studentResetDraft===d)d.errors=[err.message];}
+      finally{if(studentResetDraft===d){d.working=false;renderStudentResetPreview();}}
+    }
+    async function backupStudentReset(){
+      const d=studentResetDraft;if(!guard('admin')||busy||!d?.valid||d.working||d.revision!==revision)return;
+      d.working=true;d.backupRevision=null;resetEl('studentResetAck').checked=false;updateStudentResetControls();
+      try{
+        const latest=await api('me');
+        if(studentResetDraft!==d||latest.session.id!==d.owner)return;
+        if(latest.revision!==d.revision){acceptSnapshot(latest);refreshVisible();throw Error('Dữ liệu đã thay đổi. Đóng cửa sổ, mở lại và kiểm tra file trước khi tiếp tục.');}
+        const {adminAccounts,coachAccounts,studentAccounts,parentAccounts,...records}=latest.data;
+        downloadResetFile(new Blob([JSON.stringify(records,null,2)],{type:'application/json'}),'vovinam-backup-truoc-reset-'+dateVN()+'-r'+latest.revision+'.json');
+        d.backupRevision=latest.revision;resetEl('studentResetBackupStatus').textContent='Đã yêu cầu tải xuống bản sao lưu. Kiểm tra thư mục Tải về và mở file trước khi xác nhận.';
+      }catch(err){if(studentResetDraft===d)resetEl('studentResetBackupStatus').textContent=err.message;}
+      finally{if(studentResetDraft===d){d.working=false;updateStudentResetControls();}}
+    }
+    async function commitStudentReset(){
+      const d=studentResetDraft;
+      if(!guard('admin')||busy||attendanceHasPending()||!d?.valid||d.working||d.owner!==currentSession.id||d.revision!==revision||d.backupRevision!==revision||!resetEl('studentResetAck').checked||resetEl('studentResetConfirm').value!=='RESET MON SINH')return;
+      const password=resetEl('studentResetPassword').value;if(!password)return;
+      if(!confirm('Xác nhận xóa '+appData.students.length+' môn sinh cũ và nhập '+d.students.length+' môn sinh mới? Tất cả lịch sử điểm danh/học phí cũ và quyền đăng nhập gia đình sẽ bị reset.'))return;
+      d.working=true;updateStudentResetControls();setBusy(true);resetEl('studentResetError').textContent='';
+      try{
+        const result=await api('students_reset',{revision:d.revision,backupRevision:d.backupRevision,backupConfirmed:true,confirmation:'RESET MON SINH',password,mode:d.mode,students:d.students,fees:d.fees});
+        acceptSnapshot(result);clearStudentResetDialog();selectedStudentIds.clear();visibleStudentIds=[];currentReceiptCtx=null;setBulkDays('student',[]);attendanceStatsMonth='';
+        for(const id of ['stuClbFilter','stuBeltFilter','stuStatusFilter']){const el=resetEl(id);if(el)el.value='all';}
+        const search=resetEl('searchStudentInput');if(search)search.value='';
+        refreshVisible();showToast('Đã reset '+result.resetSummary.removed+' môn sinh cũ. Đã nhập '+result.resetSummary.imported+' môn sinh và '+result.resetSummary.paid+' khoản đã thu.');
+      }catch(err){
+        if(err.status===401)clearLocalSession();
+        else if(studentResetDraft===d){
+          d.backupRevision=null;resetEl('studentResetAck').checked=false;
+          resetEl('studentResetError').textContent=err.message+' Không tự thử lại. Hãy tải lại trang và kiểm tra dữ liệu trước khi thực hiện lại.';
+          if(err.status===409){try{acceptSnapshot(await api('me'));refreshVisible();}catch{}}
+        }
+      }finally{
+        setBusy(false);if(studentResetDraft===d){resetEl('studentResetPassword').value='';d.working=false;updateStudentResetControls();}
+      }
     }
 
     // Birth date is used only as an explicitly issued first-login password.
@@ -3500,6 +3698,7 @@ const THEME_KEY='vvn_theme_v6';
       configureClubLogoUI();
       configureExcusedAttendanceUI();
       configureStudentSelectionUI();
+      configureStudentResetUI();
       document.getElementById('globalMonthPicker').value=currentMonthVN();
       document.getElementById('stuDob').max=dateVN();document.getElementById('stuBeltDate').max=dateVN();
       renderLogos();switchLoginTab(readRememberedLogin()?.role||'admin');

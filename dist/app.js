@@ -2826,6 +2826,8 @@ const THEME_KEY='vvn_theme_v6';
       for(const id of ['coachPayBulkMark','coachPayBulkClear']){
         const btn=document.getElementById(id);if(btn)btn.disabled=!ready;
       }
+      const clearMonth=document.getElementById('coachPayBulkClearMonth');
+      if(clearMonth)clearMonth.disabled=!allowed('admin')||coachPayBulkMonth!==getCurrentMonth()||!rows.some(r=>coachPayBulkSelection.has(r.id)&&coachPayTotals(r).sessions>0);
     }
     function selectCoachPayBulk(id,checked){
       if(!allowed('admin')||busy||coachPayBulkMonth!==getCurrentMonth())return;
@@ -2892,10 +2894,11 @@ const THEME_KEY='vvn_theme_v6';
           <label class="text-xs font-bold">Ngày chấm công<input id="coachPayBulkDate" type="date" onchange="singleBulkDateChanged('coach')" class="block mt-1 px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"></label>
           <label class="text-xs font-bold">Số buổi / ngày<input id="coachPayBulkQty" type="number" min="1" max="20" step="1" value="1" class="block mt-1 w-20 px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"></label>
           <button id="coachPayBulkMark" type="button" disabled onclick="applyCoachPayBulk('mark')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-40">Điểm danh đồng loạt</button>
-          <button id="coachPayBulkClear" type="button" disabled onclick="applyCoachPayBulk('clear')" class="px-3 py-2 rounded-lg bg-rose-50 dark:bg-rose-900/40 text-rose-700 dark:text-rose-200 text-xs font-bold disabled:opacity-40">Xóa điểm danh đồng loạt</button>
+          <button id="coachPayBulkClear" type="button" disabled onclick="applyCoachPayBulk('clear')" class="px-3 py-2 rounded-lg bg-rose-50 dark:bg-rose-900/40 text-rose-700 dark:text-rose-200 text-xs font-bold disabled:opacity-40">Xóa ngày đã chọn</button>
+          <button id="coachPayBulkClearMonth" type="button" disabled onclick="clearCoachPayMonth()" class="px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-800 text-rose-700 dark:text-rose-300 text-xs font-bold disabled:opacity-40" title="Xóa toàn bộ buổi trong tháng của các HLV chưa chi đã tích chọn">Xóa cả tháng (HLV đã chọn)</button>
           <span id="coachPayBulkCount" role="status" aria-live="polite" class="text-xs font-bold text-slate-600 dark:text-slate-300"></span>
           ${bulkDateControls('coach')}
-          <p class="w-full text-xs text-slate-500">Tích chọn HLV chưa chi. Chọn nhiều ngày ở trên; đặt số buổi mỗi ngày (không cộng dồn). Xóa chỉ bỏ chấm công các ngày chọn.</p>
+          <p class="w-full text-xs text-slate-500">Tích chọn HLV chưa chi. Có thể xóa những ngày đã chọn hoặc xóa toàn bộ chấm công trong tháng của HLV đã chọn. Cả hai thao tác giữ nguyên tên HLV, CLB, đơn giá và chuyên cần.</p>
         </div>
         <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
           <table class="w-full text-left border-collapse text-xs"><thead><tr class="bg-vvnBlue text-white whitespace-nowrap">
@@ -2931,7 +2934,7 @@ const THEME_KEY='vvn_theme_v6';
           <td class="px-3 py-3 text-right whitespace-nowrap text-vvnBlue dark:text-vvnYellow font-extrabold">${formatVND(amount)}</td>
           <td class="px-3 py-3 text-center min-w-[150px]">${r.paidDate?`<span class="rounded-full bg-emerald-100 text-emerald-700 px-3 py-1 font-bold">Đã chi</span><div class="mt-2 text-slate-500">Ngày chi: ${esc(r.paidDate.split('-').reverse().join('/'))}</div>`:`<span class="rounded-full bg-rose-100 text-rose-700 px-3 py-1 font-bold">Chưa chi</span><div class="mt-2"><label class="sr-only" for="coach-pay-date-${esc(r.id)}">Ngày chi</label><input id="coach-pay-date-${esc(r.id)}" type="date" value="${today}" min="${last}" max="${today}" class="w-full rounded-lg px-2 py-1 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs"></div>`}</td>
           <td class="px-3 py-3"><div class="flex flex-wrap justify-center gap-1.5 min-w-[150px]"><button type="button" class="px-2.5 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 font-bold whitespace-nowrap" onclick="openCoachPayEditor('${esc(r.id)}','${month}')">${r.paidDate?'Xem chấm công':'Chấm công / Sửa'}</button>
-          ${r.paidDate?`<button type="button" onclick="cancelCoachPay('${esc(r.id)}','${month}')" class="px-2.5 py-2 rounded-lg bg-rose-50 text-rose-700 font-bold">Hủy xác nhận</button>`:`<button type="button" ${amount<=0?'disabled':''} onclick="confirmCoachPay('${esc(r.id)}','${month}')" class="px-2.5 py-2 rounded-lg bg-emerald-600 text-white font-bold disabled:opacity-40">Xác nhận chi</button>${sessions===0?`<button type="button" onclick="deleteCoachPay('${esc(r.id)}','${month}')" class="px-2.5 py-2 rounded-lg text-rose-700 font-bold">Xóa</button>`:''}`}</div></td>
+          ${r.paidDate?`<button type="button" onclick="cancelCoachPay('${esc(r.id)}','${month}')" class="px-2.5 py-2 rounded-lg bg-rose-50 text-rose-700 font-bold">Hủy xác nhận</button>`:`<button type="button" ${amount<=0?'disabled':''} onclick="confirmCoachPay('${esc(r.id)}','${month}')" class="px-2.5 py-2 rounded-lg bg-emerald-600 text-white font-bold disabled:opacity-40">Xác nhận chi</button>${sessions>0?`<button type="button" onclick="clearCoachPayMonth('${esc(r.id)}','${month}')" title="Xóa toàn bộ buổi chấm công của HLV này trong tháng đang xem" class="px-2.5 py-2 rounded-lg bg-rose-50 dark:bg-rose-900/40 text-rose-700 dark:text-rose-200 font-bold whitespace-nowrap inline-flex items-center justify-center gap-1.5"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Xóa chấm công</button>`:`<button type="button" onclick="deleteCoachPay('${esc(r.id)}','${month}')" class="px-2.5 py-2 rounded-lg text-rose-700 dark:text-rose-300 font-bold whitespace-nowrap">Xóa dòng HLV</button>`}`}</div></td>
         </tr>`;
       }).join('')||'<tr><td colspan="10" class="p-6 text-center text-slate-500">Chưa có HLV trong tháng này. Bấm Thêm HLV để bắt đầu chấm công.</td></tr>';
       summary.innerHTML=[['Tổng phải chi',total,'text-vvnBlue dark:text-vvnYellow'],['Đã chi',paid,'text-emerald-600'],['Còn phải chi',total-paid,'text-rose-600']].map(([name,amount,cls])=>`<div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 p-3"><p class="text-xs text-slate-500 font-bold">${name}</p><p class="text-lg font-extrabold ${cls}">${formatVND(amount)}</p></div>`).join('');
@@ -3064,6 +3067,38 @@ const THEME_KEY='vvn_theme_v6';
       if(!await saveAppData())return;
       if(coachPayRow(month,id)?.paidDate!==''||appData.ledger.some(l=>l.id==='coach_pay_'+id))return showToast('Chưa hủy xác nhận chi. Kiểm tra dữ liệu.','error');
       renderLedger();showToast('Đã hủy xác nhận; có thể chỉnh sửa chấm công.');
+    }
+    async function clearCoachPayMonth(id=null,month=getCurrentMonth()){
+      if(!guard('admin')||busy||!coachPayMonthValid(month)||month!==getCurrentMonth())return false;
+      const rows=coachPayRows(month);
+      let selected;
+      if(id!==null){
+        const row=coachPayRow(month,id);
+        if(!row||row.paidDate){showToast('Chỉ được xóa chấm công của HLV chưa chi.','warning');return false;}
+        selected=[row];
+      }else{
+        if(coachPayBulkMonth!==month){showToast('Chọn HLV trong tháng đang xem.','warning');return false;}
+        selected=rows.filter(r=>!r.paidDate&&coachPayBulkSelection.has(r.id));
+      }
+      const changed=selected.filter(r=>coachPayTotals(r).sessions>0);
+      if(!changed.length){showToast('Không có buổi chấm công của HLV đã chọn để xóa.','warning');return false;}
+      const sessions=changed.reduce((sum,r)=>sum+coachPayTotals(r).sessions,0);
+      const workPay=changed.reduce((sum,r)=>sum+coachPayTotals(r).workPay,0);
+      const names=changed.slice(0,3).map(r=>r.name+(r.club?' / '+r.club:'')).join('; ')+(changed.length>3?' và '+(changed.length-3)+' HLV khác':'');
+      if(!confirm('XÓA TOÀN BỘ CHẤM CÔNG THÁNG '+formatMonthDisplay(month)+'?\n'+names+'\n'+changed.length+' dòng HLV / CLB · '+sessions+' buổi · giảm tiền công '+formatVND(workPay)+'.\nSố buổi sẽ về 0. Giữ nguyên HLV, CLB, đơn giá, tiền chuyên cần và dữ liệu các tháng khác. Không xóa các khoản đã xác nhận chi.'))return false;
+      const updates=new Map(changed.map(r=>[r.id,{...r,days:{}}]));
+      appData.coachPayroll[month]=rows.map(r=>updates.get(r.id)||r);
+      if(!await saveAppData())return false;
+      if(![...updates].every(([key,expected])=>{
+        const persisted=coachPayRow(month,key);
+        return persisted&&coachPayFingerprint(persisted)===coachPayFingerprint(expected);
+      })){
+        showToast('Máy chủ chưa xác nhận xóa chấm công. Vui lòng kiểm tra lại dữ liệu.','error');
+        renderLedger();renderDailyAttendanceStats();return false;
+      }
+      renderLedger();renderDailyAttendanceStats();
+      showToast('Đã xóa '+sessions+' buổi chấm công của '+changed.length+' dòng HLV / CLB trong tháng '+formatMonthDisplay(month)+'.');
+      return true;
     }
     async function deleteCoachPay(id,month){
       if(!guard('admin')||busy)return;

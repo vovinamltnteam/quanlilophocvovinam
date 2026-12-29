@@ -187,6 +187,7 @@ const THEME_KEY='vvn_theme_v6';
     function clearLocalSession(){
       resetAttendanceQueue();
       document.getElementById('leaveDialog')?.close();
+      const dateDialog=document.getElementById('tuitionDateDialog');if(dateDialog?.open)dateDialog.close();tuitionDateEdit=null;
       theoryRequest++;theoryAdminFiles=[];theoryUploadBelts=[];theoryEditBelts=[];theoryEditingFile=null;document.getElementById('theoryEditForm')?.reset();if(document.getElementById('theoryEditDialog')?.open)document.getElementById('theoryEditDialog').close();document.getElementById('theoryUploadForm')?.reset();syncTheoryFileSelection();for(const id of ['theoryAdminList','theorySpace','theoryUploadProgress','theoryBeltOptions','theoryBeltChoices','theoryEditBeltChoices','theoryBeltCount','theoryEditBeltCount']){const el=document.getElementById(id);if(el)el.textContent='';}
       logoReadVersion++;currentSession=null;appData=emptyData();lastConfirmed=emptyData();revision=0;portalChildId='';parentEditingPhone='';candidatePhone='';
       selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();
@@ -821,6 +822,7 @@ const THEME_KEY='vvn_theme_v6';
           <div>
             <h2 class="text-lg font-extrabold text-vvnYellow">${esc(s.name)}</h2>
             <p class="text-xs text-blue-200">${esc(s.studentCode || '')} • ${esc(s.clb)} • ${esc(s.belt)}</p>
+            <p class="text-xs text-blue-100 mt-1">Ngày vào học: ${esc(displayEnrollmentDate(s))}</p>
             <p class="text-xs text-blue-100 mt-1">${esc(statusOn(s))}${(s.statusHistory||[]).find(e=>e.date>dateVN())?' · '+esc((s.statusHistory||[]).find(e=>e.date>dateVN()).status)+' từ '+esc((s.statusHistory||[]).find(e=>e.date>dateVN()).date.split('-').reverse().join('/')):''}</p>
           </div>
           <button type="button" onclick="openChangeStudentPwdModal()" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap">Đổi mật khẩu</button>
@@ -830,6 +832,7 @@ const THEME_KEY='vvn_theme_v6';
             <div class="text-xs font-bold uppercase ${tInfo.paid ? 'text-emerald-700' : 'text-rose-700'}">THÁNG ${mDisp}</div>
             <div class="text-xl font-extrabold mt-1 ${tInfo.paid ? 'text-emerald-700' : 'text-rose-700'}">${tInfo.exempt ? 'MIỄN THU' : tInfo.paid ? 'ĐÃ ĐÓNG HỌC PHÍ' : 'CHƯA ĐÓNG HỌC PHÍ'}</div>
             <div class="text-sm font-bold text-slate-700 mt-1">Số tiền: ${formatVND(fee)}</div>
+            ${tInfo.paid ? `<div class="text-xs font-semibold text-emerald-700 mt-1">Ngày thu: ${esc(displayTuitionPaidDate(tInfo))}</div>` : ''}
           </div>
           <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700"><h3 class="font-bold mb-3">Điểm danh tháng ${mDisp}</h3><div class="grid grid-cols-2 gap-2 text-center"><div class="bg-emerald-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-emerald-600">${stats.C}</strong><p class="text-xs">Có mặt</p></div><div class="bg-rose-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-rose-600">${stats.V}</strong><p class="text-xs">Vắng</p></div><div class="bg-amber-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-amber-600">${stats.T}</strong><p class="text-xs">Đi trễ</p></div><div class="bg-blue-50 dark:bg-slate-700 p-3 rounded-xl"><strong class="text-lg text-blue-600">${stats.P}</strong><p class="text-xs">Nghỉ có phép</p></div></div></div>
           ${!b.accountNo ? '<p class="text-sm text-slate-500">Thông tin thanh toán chưa được cấu hình. Liên hệ quản trị viên để được hướng dẫn thanh toán.</p>' : `<div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 space-y-2.5 text-sm">
@@ -1095,6 +1098,7 @@ const THEME_KEY='vvn_theme_v6';
           <td class="px-4 py-3.5">
             <div class="font-bold text-slate-800 dark:text-vvnYellow">${esc(s.name)}</div>
             <div class="text-[11px] text-slate-500 mt-0.5">NS: ${esc(s.dob || s.birthYear || '---')} • Mã: ${esc(s.studentCode || '---')}</div>
+            ${enrollmentDateMarkup(s)}
           </td>
           <td class="px-4 py-3.5 text-[11px] space-y-0.5 text-slate-600 dark:text-slate-300">
             <div><span class="text-slate-400">CCCD:</span> ${esc(s.cccd || '---')}</div>
@@ -1136,7 +1140,7 @@ const THEME_KEY='vvn_theme_v6';
       }).join('') || `<tr><td colspan="${allowed('admin')?8:7}" class="p-8 text-center text-slate-500">Không tìm thấy môn sinh nào phù hợp.</td></tr>`;
 
       document.getElementById('studentCount').textContent= list.length+' / '+appData.students.length+' môn sinh';
-      document.getElementById('studentsGridWrap').innerHTML=list.map(st=>`<article data-student-selection-row="${esc(st.id)}" class="bg-white dark:bg-slate-800 p-5 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3"><div class="flex items-center gap-3">${studentSelectionCheckbox(st)}<span class="avatar">${esc(st.name.slice(0,1))}</span><div><strong>${esc(st.name)}</strong><p class="text-xs text-slate-500">${esc(st.studentCode)} · ${esc(st.belt)}</p></div></div><p class="text-sm">${esc(st.clb)} • ${formatVND(st.baseFee)}</p><div class="flex justify-between items-center"><span class="text-sm text-slate-500">${esc(statusOn(st))}${statusNote(st)}</span><div class="flex items-center gap-2"><button class="px-3 py-2 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold" onclick="openStudentModal('${st.id}')">Chỉnh sửa</button><button type="button" class="p-2 rounded-lg bg-rose-50 text-rose-600" onclick="deleteStudent('${st.id}')" title="Tạm nghỉ / Học lại"><i data-lucide="user-minus" class="w-4 h-4"></i></button>${allowed('admin')?`<button type="button" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 text-red-700 dark:text-red-300" onclick="permanentlyDeleteStudent('${st.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`:''}</div></div></article>`).join('');
+      document.getElementById('studentsGridWrap').innerHTML=list.map(st=>`<article data-student-selection-row="${esc(st.id)}" class="bg-white dark:bg-slate-800 p-5 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3"><div class="flex items-center gap-3">${studentSelectionCheckbox(st)}<span class="avatar">${esc(st.name.slice(0,1))}</span><div><strong>${esc(st.name)}</strong><p class="text-xs text-slate-500">${esc(st.studentCode)} · ${esc(st.belt)}</p></div></div><p class="text-sm">${esc(st.clb)} • ${formatVND(st.baseFee)}</p>${enrollmentDateMarkup(st)}<div class="flex justify-between items-center"><span class="text-sm text-slate-500">${esc(statusOn(st))}${statusNote(st)}</span><div class="flex items-center gap-2"><button class="px-3 py-2 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold" onclick="openStudentModal('${st.id}')">Chỉnh sửa</button><button type="button" class="p-2 rounded-lg bg-rose-50 text-rose-600" onclick="deleteStudent('${st.id}')" title="Tạm nghỉ / Học lại"><i data-lucide="user-minus" class="w-4 h-4"></i></button>${allowed('admin')?`<button type="button" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 text-red-700 dark:text-red-300" onclick="permanentlyDeleteStudent('${st.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`:''}</div></div></article>`).join('');
       setStudentViewMode(studentViewMode);
       updateStudentSelectionUI();
       if (window.lucide) lucide.createIcons();
@@ -1221,7 +1225,7 @@ const THEME_KEY='vvn_theme_v6';
       return {rows,date1904};
     }
 
-    const STUDENT_HEADERS=['Mã số','Họ tên','Ngày sinh','Số CCCD','Địa chỉ liên hệ','SĐT Phụ huynh','SĐT Cá nhân','Đơn vị','Cấp đai','Khóa thi','Ngày cấp','Trạng thái','Học phí gốc','Miễn giảm','Giới tính','Zalo'];
+    const STUDENT_HEADERS=['Mã số','Họ tên','Ngày sinh','Số CCCD','Địa chỉ liên hệ','SĐT Phụ huynh','SĐT Cá nhân','Đơn vị','Cấp đai','Khóa thi','Ngày cấp','Trạng thái','Học phí gốc','Miễn giảm','Giới tính','Zalo','Ngày vào học'];
     function studentImportKey(value){
       return normalizeVN(value).replace(/[^a-z0-9]/g,'');
     }
@@ -1251,7 +1255,7 @@ const THEME_KEY='vvn_theme_v6';
       if(!rows.length||rows[0].rowNo!==1)throw Error('Tiêu đề phải ở dòng 1 trong sheet Môn sinh.');
       const aliases=[
         ['maso','mahs','mamonsinh'],['hoten'],['ngaysinh','namsinh'],['socccd','cccd'],['diachilienhe','diachi'],
-        ['sdtphuhuynh','sdt','sdtlienhe'],['sdtcanhan','sdtmonsinh'],['donvi','clb'],['capdai'],['khoathi'],['ngaycap','ngaycapdai'],['trangthai'],['hocphigoc','hocphi'],['miengiam'],['gioitinh'],['zalo','sdtzalo','sdtzalolinkzalo']
+        ['sdtphuhuynh','sdt','sdtlienhe'],['sdtcanhan','sdtmonsinh'],['donvi','clb'],['capdai'],['khoathi'],['ngaycap','ngaycapdai'],['trangthai'],['hocphigoc','hocphi'],['miengiam'],['gioitinh'],['zalo','sdtzalo','sdtzalolinkzalo'],['ngayvaohoc','ngaynhaphoc','ngaybatdauhoc','ngaythamgia']
       ];
       const header=rows[0].cells.map(studentImportKey),cols=aliases.map(a=>header.findIndex(h=>a.includes(h)));
       if(cols[0]<0||cols[1]<0)throw Error('Thiếu cột Mã số hoặc Họ tên. Hãy dùng file mẫu.');
@@ -1276,13 +1280,13 @@ const THEME_KEY='vvn_theme_v6';
           const studentCode=read(0,80),name=read(1,160),key=normalizeVN(studentCode);
           if(!/^[A-Za-z0-9@._+-]{1,80}$/.test(studentCode)||!name)throw Error('thiếu hoặc sai Mã số / Họ tên');
           if(codes.has(key))throw Error('trùng mã môn sinh');
-          const birth=studentImportDate(v(2),true,date1904),beltDate=studentImportDate(v(10),false,date1904);
+          const birth=studentImportDate(v(2),true,date1904),beltDate=studentImportDate(v(10),false,date1904),enrollmentDate=studentImportDate(v(16),false,date1904);
           const baseFee=fee(v(12),300000,'Học phí gốc'),discount=fee(v(13),0,'Miễn giảm');
           if(discount>baseFee)throw Error('miễn giảm vượt học phí gốc');
           const rawStatus=read(11,30),status=rawStatus?['Đang học','Nghỉ học'].find(s=>normalizeVN(s)===normalizeVN(rawStatus)):'Đang học';
           if(!status)throw Error('trạng thái phải là Đang học hoặc Nghỉ học');
           const phone=read(5,30),personalPhone=read(6,30),zaloPhone=read(15,200);
-          const st={id:crypto.randomUUID(),studentCode,name,dob:birth.length===4?'':birth,birthYear:birth.length===4?birth:'',cccd:read(3,30),address:read(4,500),phone,personalPhone,clb:read(7,150)||'Chưa phân CLB',belt:read(8,80)||'Lam đai',examBatch:read(9,120),beltDate,status,baseFee,discount,gender:read(14,30),zaloPhone};
+          const st={id:crypto.randomUUID(),studentCode,name,dob:birth.length===4?'':birth,birthYear:birth.length===4?birth:'',cccd:read(3,30),address:read(4,500),phone,personalPhone,clb:read(7,150)||'Chưa phân CLB',belt:read(8,80)||'Lam đai',examBatch:read(9,120),beltDate,status,baseFee,discount,gender:read(14,30),zaloPhone,enrollmentDate};
           if(existing.length+added.length>=10000)throw Error('vượt giới hạn 10.000 môn sinh');
           codes.add(key);added.push(st);
         }catch(err){errors.push('Dòng '+rowNo+': '+err.message);}
@@ -1575,8 +1579,8 @@ const THEME_KEY='vvn_theme_v6';
 
     function exportStudentsCSV() {
       if(!guard('admin'))return;
-      const r=appData.students.map(s=>[s.studentCode,s.name,s.dob||s.birthYear,s.cccd,s.address,s.phone,s.personalPhone,s.clb,s.belt,s.examBatch,s.beltDate,statusOn(s),money(s.baseFee,300000),money(s.discount),s.gender,s.zaloPhone,(s.statusHistory||[]).filter(e=>e.date>dateVN()).map(e=>e.date+" "+e.status).join("; ")]);
-      downloadExcelTable('danh-sach-mon-sinh-'+getCurrentMonth()+'.xlsx',[[...STUDENT_HEADERS,'Lịch thay đổi sắp tới'],...r],{sheetName:'Môn sinh',widths:[15,30,16,20,38,20,20,36,18,22,16,18,17,17,14,26,38],dateCols:[2,10],moneyCols:[12,13],textCols:[0,3,5,6,15],freezeCols:2});
+      const r=appData.students.map(s=>[s.studentCode,s.name,s.dob||s.birthYear,s.cccd,s.address,s.phone,s.personalPhone,s.clb,s.belt,s.examBatch,s.beltDate,statusOn(s),money(s.baseFee,300000),money(s.discount),s.gender,s.zaloPhone,s.enrollmentDate||'',(s.statusHistory||[]).filter(e=>e.date>dateVN()).map(e=>e.date+" "+e.status).join("; ")]);
+      downloadExcelTable('danh-sach-mon-sinh-'+getCurrentMonth()+'.xlsx',[[...STUDENT_HEADERS,'Lịch thay đổi sắp tới'],...r],{sheetName:'Môn sinh',widths:[15,30,16,20,38,20,20,36,18,22,16,18,17,17,14,26,18,38],dateCols:[2,10,16],moneyCols:[12,13],textCols:[0,3,5,6,15],freezeCols:2});
     }
 
     function configureStudentExcelUI(){
@@ -1599,6 +1603,8 @@ const THEME_KEY='vvn_theme_v6';
       const phone=document.getElementById('stuPhone');if(phone){const label=phone.parentElement.querySelector('label');if(label)label.textContent='SĐT phụ huynh';}
       addField('stuPhone','stuPersonalPhone','SĐT cá nhân','tel','Không bắt buộc');
       addField('stuDob','stuBirthYear','Năm sinh (nếu chưa biết ngày)','text','VD: 2013');
+      addField('stuBeltDate','stuEnrollmentDate','Ngày vào học','date','Không bắt buộc');
+      const enrollment=document.getElementById('stuEnrollmentDate');if(enrollment){enrollment.min='1900-01-01';enrollment.max=dateVN();}
       const gender=document.getElementById('stuGender');if(gender&&!Array.from(gender.options).some(o=>o.value===''))gender.add(new Option('Chưa xác định',''),0);
     }
 
@@ -1675,6 +1681,7 @@ const THEME_KEY='vvn_theme_v6';
       document.getElementById('stuDiscount').value=s?.discount||0;
       document.getElementById('stuExamBatch').value=s?.examBatch||'';
       document.getElementById('stuBeltDate').value=s?.beltDate||'';
+      const enrollment=document.getElementById('stuEnrollmentDate');if(enrollment){enrollment.max=dateVN();enrollment.value=s?s.enrollmentDate||'':dateVN();}
       document.getElementById('stuPasswordInput').type='password';document.getElementById('stuPasswordInput').value='';
       configureStudentBirthPasswordUI(stuId);
       document.getElementById('studentModal').classList.remove('hidden');
@@ -1714,6 +1721,7 @@ const THEME_KEY='vvn_theme_v6';
         name: document.getElementById('stuName').value.trim(),
         dob: document.getElementById('stuDob').value,
         birthYear: document.getElementById('stuDob').value ? '' : document.getElementById('stuBirthYear').value.trim(),
+        enrollmentDate:document.getElementById('stuEnrollmentDate')?.value??(appData.students.find(s=>s.id===id)?.enrollmentDate||''),
         gender: document.getElementById('stuGender').value,
         phone: document.getElementById('stuPhone').value.trim(),
         personalPhone: document.getElementById('stuPersonalPhone').value.trim(),
@@ -1730,6 +1738,7 @@ const THEME_KEY='vvn_theme_v6';
         address: document.getElementById('stuAddress').value.trim(),
         
       };
+      if(!validEnrollmentDate(obj.enrollmentDate))return showToast('Ngày vào học không hợp lệ hoặc sau ngày hiện tại.','error');
       if(obj.birthYear&&(!/^(19|20)\d{2}$/.test(obj.birthYear)||obj.birthYear>dateVN().slice(0,4)))return showToast('Năm sinh không hợp lệ.','error');
       if (!obj.name || !obj.studentCode) return showToast('Cần nhập họ tên và mã môn sinh.', 'error');
       if(appData.students.some(x=>x.id!==id&&normalizeVN(x.studentCode)===normalizeVN(obj.studentCode))) return showToast('Mã môn sinh đã tồn tại.', 'error');
@@ -1754,6 +1763,7 @@ const THEME_KEY='vvn_theme_v6';
       }
       if(!await saveAppData())return;
       document.getElementById('stuEditId').value=obj.id;
+      if(obj.enrollmentDate&&(appData.students.find(s=>s.id===obj.id)?.enrollmentDate||'')!==obj.enrollmentDate){showToast('Hồ sơ đã lưu nhưng ngày vào học chưa được máy chủ ghi nhận. Kiểm tra phiên bản server/domain.mjs.','error');return;}
       if(password||useBirthDate){
         setBusy(true);
         try{acceptSnapshot(await api('student_password',useBirthDate?{studentId:obj.id,mode:'dob'}:{studentId:obj.id,password}));showToast('Đã lưu hồ sơ và cấp mật khẩu tạm. Cần đổi ở lần đăng nhập đầu tiên.');}
@@ -2178,6 +2188,154 @@ const THEME_KEY='vvn_theme_v6';
       if(!await saveAppData())return;renderTuitionTable();
     }
 
+    // Reuse the existing paidAt field. Older versions stored a Vietnamese
+    // local date/time; edited dates use an unambiguous ISO calendar date.
+    function validEnrollmentDate(value){
+      if(value==='')return true;
+      if(typeof value!=='string'||!/^(19|20)\d{2}-\d{2}-\d{2}$/.test(value)||value>dateVN())return false;
+      const date=new Date(value+'T00:00:00Z');
+      return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+    }
+    function displayEnrollmentDate(s){
+      const value=s?.enrollmentDate;
+      return value&&validEnrollmentDate(value)?value.split('-').reverse().join('/'):'Chưa cập nhật';
+    }
+    function enrollmentDateMarkup(s,quickEdit=false){
+      const date=displayEnrollmentDate(s);
+      return '<div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-300"><span>Ngày vào học: <strong>'+esc(date)+'</strong></span>'+
+        (quickEdit&&allowed('admin')&&safeId(s.id)?'<button type="button" onclick="openEnrollmentDateDialog(\''+esc(s.id)+'\')" title="Chỉnh sửa ngày vào học" aria-label="Chỉnh sửa ngày vào học" class="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-slate-700"><i data-lucide="pencil" class="w-3 h-3"></i> Sửa</button>':'')+'</div>';
+    }
+
+    function tuitionPaidDate(value){
+      if(typeof value!=='string')return '';
+      const text=value.trim();
+      if(/^\d{4}-\d{2}-\d{2}$/.test(text))return xlsxDateSerial(text)!==null?text:'';
+      const local=text.match(/^(?:\d{1,2}:\d{2}(?::\d{2})?[,\s]+)?(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+\d{1,2}:\d{2}(?::\d{2})?)?$/);
+      if(local){
+        const iso=local[3]+'-'+local[2].padStart(2,'0')+'-'+local[1].padStart(2,'0');
+        return xlsxDateSerial(iso)!==null?iso:'';
+      }
+      // If a previous import supplied a timezone-qualified ISO timestamp,
+      // display the calendar day in Vietnam rather than the UTC day.
+      if(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(text)&&xlsxDateSerial(text.slice(0,10))!==null){
+        const date=new Date(text);
+        if(Number.isFinite(date.getTime())){
+          const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);
+          const d=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+          return d.year+'-'+d.month+'-'+d.day;
+        }
+      }
+      return '';
+    }
+    function displayTuitionPaidDate(rec){
+      const day=tuitionPaidDate(rec?.paidAt);
+      return day?day.split('-').reverse().join('/'):'Chưa xác định';
+    }
+    function tuitionDateStatusMarkup(stuId,month,rec){
+      if(!rec?.paid)return '';
+      const date=displayTuitionPaidDate(rec);
+      return '<div class="mt-1 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 whitespace-nowrap"><span class="text-[11px] text-slate-600 dark:text-slate-300">Ngày thu: <strong>'+esc(date)+'</strong></span>'+
+        (allowed('admin')&&safeId(stuId)&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)?'<button type="button" onclick="openTuitionDateDialog(\''+esc(stuId)+'\',\''+month+'\')" title="Chỉnh sửa ngày thu" aria-label="Chỉnh sửa ngày thu: '+esc(date)+'" class="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-slate-700"><i data-lucide="pencil" class="w-3 h-3"></i> Sửa</button>':'')+'</div>';
+    }
+
+    let tuitionDateEdit=null,tuitionDateSaving=false;
+    function ensureTuitionDateDialog(){
+      let dialog=document.getElementById('tuitionDateDialog');
+      if(dialog)return dialog;
+      dialog=document.createElement('dialog');
+      dialog.id='tuitionDateDialog';
+      dialog.setAttribute('aria-labelledby','tuitionDateTitle');
+      dialog.className='rounded-2xl bg-white dark:bg-slate-800 text-slate-800 dark:text-white shadow-2xl border border-slate-200 dark:border-slate-700';
+      dialog.style.cssText='width:min(92vw,420px);max-width:420px;margin:auto;padding:0;max-height:90vh;overflow:auto;';
+      dialog.innerHTML='<form id="tuitionDateForm" class="p-5 space-y-4"><div><h3 id="tuitionDateTitle" class="text-lg font-extrabold text-vvnBlue dark:text-vvnYellow">Chỉnh sửa ngày thu</h3><p id="tuitionDateStudent" class="text-xs font-semibold text-slate-500 mt-1"></p></div><div><label id="tuitionDateLabel" class="block text-sm font-bold mb-2" for="tuitionDateInput">Ngày thực tế thu học phí</label><input id="tuitionDateInput" type="date" required min="1900-03-01" class="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2.5 text-sm font-semibold"><p id="tuitionDateHint" class="text-xs text-slate-500 mt-2">Chỉ thay đổi ngày thu, không thay đổi số tiền hoặc tháng học phí.</p></div><p id="tuitionDateError" role="alert" class="text-xs font-bold text-rose-600 dark:text-rose-400 hidden"></p><div class="flex justify-end gap-2"><button id="tuitionDateCancel" type="button" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-sm font-bold">Hủy</button><button id="tuitionDateSave" type="submit" class="px-4 py-2 rounded-xl bg-vvnBlue text-vvnYellow text-sm font-bold disabled:opacity-50">Lưu ngày thu</button></div></form>';
+      document.body.appendChild(dialog);
+      document.getElementById('tuitionDateForm').addEventListener('submit',saveTuitionDateDialog);
+      document.getElementById('tuitionDateCancel').addEventListener('click',()=>{if(!tuitionDateSaving)dialog.close();});
+      dialog.addEventListener('cancel',event=>{if(tuitionDateSaving)event.preventDefault();});
+      dialog.addEventListener('close',()=>{tuitionDateEdit=null;document.getElementById('tuitionDateStudent').textContent='';document.getElementById('tuitionDateInput').value='';});
+      return dialog;
+    }
+    function tuitionDateError(message=''){
+      const el=document.getElementById('tuitionDateError');
+      if(el){el.textContent=message;el.classList.toggle('hidden',!message);}
+    }
+    function openTuitionDateDialog(stuId,month){
+      if(!guard('admin')||busy||tuitionDateSaving||!safeId(stuId)||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month))return;
+      const s=appData.students.find(x=>x.id===stuId),rec=appData.tuition[month]?.[stuId];
+      if(!s||!rec?.paid)return showToast('Chỉ được chỉnh ngày của khoản học phí đã thu.','warning');
+      const dialog=ensureTuitionDateDialog(),input=document.getElementById('tuitionDateInput');
+      tuitionDateEdit={kind:'paid',id:stuId,month,original:rec.paidAt,owner:currentSession.id};
+      document.getElementById('tuitionDateTitle').textContent='Chỉnh sửa ngày thu';
+      document.getElementById('tuitionDateLabel').textContent='Ngày thực tế thu học phí';
+      document.getElementById('tuitionDateHint').textContent='Chỉ thay đổi ngày thu, không thay đổi số tiền hoặc tháng học phí.';
+      document.getElementById('tuitionDateSave').textContent='Lưu ngày thu';
+      input.required=true;input.min='1900-03-01';
+      document.getElementById('tuitionDateStudent').textContent=s.name+' · Tháng '+formatMonthDisplay(month)+' · '+formatVND(rec.amount);
+      input.max=dateVN();input.value=tuitionPaidDate(rec.paidAt);
+      tuitionDateError('');
+      if(!dialog.open)dialog.showModal();
+      input.focus();
+    }
+    function openEnrollmentDateDialog(stuId){
+      if(!guard('admin')||busy||tuitionDateSaving||!safeId(stuId))return;
+      const s=appData.students.find(x=>x.id===stuId);
+      if(!s)return showToast('Không tìm thấy môn sinh.','warning');
+      const dialog=ensureTuitionDateDialog(),input=document.getElementById('tuitionDateInput');
+      tuitionDateEdit={kind:'enrollment',id:stuId,original:s.enrollmentDate||'',owner:currentSession.id};
+      document.getElementById('tuitionDateTitle').textContent='Chỉnh sửa ngày vào học';
+      document.getElementById('tuitionDateStudent').textContent=s.name+' · '+s.studentCode+' · '+s.clb;
+      document.getElementById('tuitionDateLabel').textContent='Ngày bắt đầu học';
+      document.getElementById('tuitionDateHint').textContent='Không tự thay đổi học phí hoặc điểm danh. Để trống nếu chưa rõ ngày vào học.';
+      document.getElementById('tuitionDateSave').textContent='Lưu ngày vào học';
+      input.required=false;input.min='1900-01-01';input.max=dateVN();input.value=s.enrollmentDate||'';
+      tuitionDateError('');
+      if(!dialog.open)dialog.showModal();
+      input.focus();
+    }
+    async function updateEnrollmentDate(stuId,value,original){
+      if(!guard('admin')||busy||!safeId(stuId))return false;
+      if(!validEnrollmentDate(value)){tuitionDateError('Chọn ngày hợp lệ, không sau ngày hôm nay.');return false;}
+      const index=appData.students.findIndex(s=>s.id===stuId),record=appData.students[index];
+      if(!record||(record.enrollmentDate||'')!==original){tuitionDateError('Hồ sơ đã thay đổi. Hãy đóng và mở lại để kiểm tra.');return false;}
+      if((record.enrollmentDate||'')===value)return true;
+      appData.students[index]={...record,enrollmentDate:value};
+      if(!await saveAppData()){tuitionDateError('Chưa lưu được ngày vào học. Kiểm tra kết nối hoặc mở lại sau khi tải dữ liệu mới.');return false;}
+      if(value&&(appData.students.find(s=>s.id===stuId)?.enrollmentDate||'')!==value){tuitionDateError('Máy chủ chưa lưu được ngày vào học. Kiểm tra đã cập nhật server/domain.mjs cùng phiên bản chưa.');return false;}
+      renderTuitionTable();showToast('Đã cập nhật ngày vào học.');
+      return true;
+    }
+
+    async function updateTuitionPaidDate(stuId,month,value,original){
+      if(!guard('admin')||busy)return false;
+      if(!safeId(stuId)||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)||typeof value!=='string'||xlsxDateSerial(value)===null||value>dateVN()){
+        tuitionDateError('Chọn ngày hợp lệ, không sau ngày hôm nay.');return false;
+      }
+      const rec=appData.tuition[month]?.[stuId];
+      if(!appData.students.some(s=>s.id===stuId)||!rec?.paid||rec.paidAt!==original){
+        tuitionDateError('Khoản thu đã thay đổi. Hãy đóng cửa sổ và mở lại để kiểm tra.');return false;
+      }
+      if(tuitionPaidDate(rec.paidAt)===value)return true; // Do not lose a legacy timestamp unnecessarily.
+      appData.tuition[month][stuId]={...rec,paidAt:value};
+      if(!await saveAppData()){
+        tuitionDateError('Chưa lưu được ngày thu. Kiểm tra kết nối hoặc đóng và mở lại sau khi tải dữ liệu mới.');return false;
+      }
+      if(currentReceiptCtx?.s.id===stuId&&currentReceiptCtx.monthStr===month)currentReceiptCtx.tInfo.paidAt=appData.tuition[month]?.[stuId]?.paidAt;
+      renderTuitionTable();showToast('Đã cập nhật ngày thu.');
+      return true;
+    }
+    async function saveTuitionDateDialog(event){
+      event.preventDefault();
+      if(!tuitionDateEdit||tuitionDateSaving||busy||!allowed('admin')||currentSession.id!==tuitionDateEdit.owner)return;
+      const ctx=tuitionDateEdit,dialog=document.getElementById('tuitionDateDialog'),input=document.getElementById('tuitionDateInput'),save=document.getElementById('tuitionDateSave'),cancel=document.getElementById('tuitionDateCancel');
+      const value=input.value;tuitionDateError('');tuitionDateSaving=true;input.disabled=save.disabled=cancel.disabled=true;save.textContent='Đang lưu…';
+      try{
+        const saved=ctx.kind==='enrollment'?await updateEnrollmentDate(ctx.id,value,ctx.original):await updateTuitionPaidDate(ctx.id,ctx.month,value,ctx.original);
+        if(saved&&dialog.open)dialog.close();
+      }finally{
+        tuitionDateSaving=false;input.disabled=save.disabled=cancel.disabled=false;save.textContent=ctx.kind==='enrollment'?'Lưu ngày vào học':'Lưu ngày thu';
+      }
+    }
+
     function renderTuitionTable() {
       populateTuitionClubFilter();
       const m = getCurrentMonth();
@@ -2288,6 +2446,7 @@ const THEME_KEY='vvn_theme_v6';
           <td class="px-4 py-3">
             <div class="font-bold text-slate-800 dark:text-vvnYellow">${esc(s.name)}</div>
             <div class="text-[11px] text-slate-500">${esc(s.clb)} • ${esc(s.belt)}</div>
+            ${enrollmentDateMarkup(s,true)}
           </td>
           <td class="px-4 py-3 text-right">
             <input type="number" min="0" value="${baseFee}" ${rec.paid?'disabled':''} onchange="updateStudentFeeField('${s.id}', 'baseFee', this.value)"
@@ -2307,6 +2466,7 @@ const THEME_KEY='vvn_theme_v6';
             ${isExempt
               ? '<span class="px-2.5 py-1 rounded-full bg-slate-200 text-slate-700 text-[11px] font-bold">Miễn thu</span>'
               : `<button type="button" onclick="togglePaid('${s.id}')" class="px-3 py-1 rounded-full text-[11px] font-bold transition ${rec.paid ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">${rec.paid ? 'Đã thu' : 'Chưa thu'}</button>`}
+            ${tuitionDateStatusMarkup(s.id,m,rec)}
           </td>
           <td class="px-4 py-3 text-center">
             <button type="button" onclick="openReceiptModal('${s.id}')" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-vvnBlue hover:text-vvnYellow dark:bg-slate-700 text-xs font-bold transition">
@@ -2321,8 +2481,8 @@ const THEME_KEY='vvn_theme_v6';
     function exportTuitionCSV() {
       if(!guard('admin'))return;
       const m=getCurrentMonth(),clb=document.getElementById('tuitionClbFilter').value;
-      const rows=appData.students.filter(s=>clb==='all'||s.clb===clb).map(s=>{const f=feeInfo(s,m);return [s.studentCode,s.name,s.clb,s.belt,f.baseFee,f.discount,f.mustPay,f.absRate,f.isExempt?'Miễn thu':f.rec.paid?'Đã thu':'Chưa thu',f.rec.paidAt||''];});
-      downloadExcelTable('hoc-phi-'+m+'.xlsx',[['Mã số','Họ tên','Đơn vị','Cấp đai','Học phí gốc','Miễn giảm','Số tiền','Tỷ lệ vắng (%)','Trạng thái','Ngày thu'],...rows],{sheetName:'Học phí',widths:[15,30,35,18,18,18,18,17,18,24],textCols:[0],moneyCols:[4,5,6],percentCols:[7],dateCols:[9],freezeCols:2});
+      const rows=appData.students.filter(s=>clb==='all'||s.clb===clb).map(s=>{const f=feeInfo(s,m);return [s.studentCode,s.name,s.clb,s.belt,f.baseFee,f.discount,f.mustPay,f.absRate,f.isExempt?'Miễn thu':f.rec.paid?'Đã thu':'Chưa thu',f.rec.paid?(tuitionPaidDate(f.rec.paidAt)||f.rec.paidAt||''):'',s.enrollmentDate||''];});
+      downloadExcelTable('hoc-phi-'+m+'.xlsx',[['Mã số','Họ tên','Đơn vị','Cấp đai','Học phí gốc','Miễn giảm','Số tiền','Tỷ lệ vắng (%)','Trạng thái','Ngày thu','Ngày vào học'],...rows],{sheetName:'Học phí',widths:[15,30,35,18,18,18,18,17,18,24,18],textCols:[0],moneyCols:[4,5,6],percentCols:[7],dateCols:[9,10],freezeCols:2});
     }
 
     function exportLedgerCSV() {
@@ -2355,7 +2515,7 @@ const THEME_KEY='vvn_theme_v6';
         `Tháng: ${formatMonthDisplay(monthStr)}`,
         `Số tiền: ${formatVND(tInfo.amount ?? s.baseFee)}`,
         `Trạng thái: ${tInfo.exempt ? 'MIỄN THU' : tInfo.paid ? 'ĐÃ ĐÓNG HỌC PHÍ' : 'CHƯA ĐÓNG HỌC PHÍ'}`,
-        tInfo.paidAt ? `Ngày giờ thu: ${tInfo.paidAt}` : ''
+        tInfo.paid ? `Ngày thu: ${displayTuitionPaidDate(tInfo)}` : ''
       ].filter(Boolean).join('\n');
     }
 
@@ -2379,6 +2539,7 @@ const THEME_KEY='vvn_theme_v6';
           ${getZaloUrl(s.zaloPhone) ? `<div class="flex justify-between"><span class="text-slate-500">Zalo liên kết:</span><a href="${esc(getZaloUrl(s.zaloPhone))}" target="_blank" rel="noopener" class="font-semibold text-sky-600 hover:underline truncate max-w-[220px]">${esc(getZaloLabel(s.zaloPhone))}</a></div>` : ''}
           <div class="flex justify-between"><span class="text-slate-500">Số tiền:</span><strong class="text-vvnBlue">${formatVND(tInfo.amount ?? s.baseFee)}</strong></div>
           <div class="flex justify-between"><span class="text-slate-500">Trạng thái:</span><strong class="${tInfo.paid ? 'text-emerald-600' : 'text-rose-600'}">${tInfo.exempt ? 'MIỄN THU' : tInfo.paid ? 'ĐÃ THU' : 'CHƯA THU'}</strong></div>
+          ${tInfo.paid ? `<div class="flex justify-between"><span class="text-slate-500">Ngày thu:</span><strong>${esc(displayTuitionPaidDate(tInfo))}</strong></div>` : ''}
         </div>`;
 
       const zaloDisplay = document.getElementById('receiptZaloDisplay');

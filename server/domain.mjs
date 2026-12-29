@@ -173,6 +173,27 @@ export function normalizeState(raw) {
   return {students,attendance,tuition,coachPayroll,ledger,logo:image(raw.logo),logoScale:scale(raw.logoScale),bankInfo:{bankName:clean(b.bankName,100),accountNo:clean(b.accountNo,50),accountHolder:clean(b.accountHolder,150),qrImage:image(b.qrImage),qrScale:scale(b.qrScale),qrFit:b.qrFit==='cover'?'cover':'contain',showQr:b.showQr===true}};
 }
 export function publicAccount(a,st){return {id:a.id,role:a.role,email:a.login,name:st?.name||a.display_name,clubs:a.clubs||[],studentId:a.student_id||null,mustChange:a.must_change};}
+// Return only counts to HLV, never another HLV's name, pay rate, bonus or payment.
+export function coachAttendanceSummary(payroll,clubs){
+  const allowedClubs=new Set(clubs||[]),result=Object.create(null);
+  for(const [month,rows] of Object.entries(payroll||{})){
+    const days=new Map();
+    for(const row of rows){
+      if(!allowedClubs.has(row.club))continue;
+      const name=row.name.trim().normalize('NFC').toLocaleLowerCase('vi-VN');
+      for(const [day,n] of Object.entries(row.days||{})){
+        if(n<=0)continue;
+        if(!days.has(day))days.set(day,{names:new Set(),clubs:new Map()});
+        const rec=days.get(day);
+        rec.names.add(name);
+        if(!rec.clubs.has(row.club))rec.clubs.set(row.club,new Set());
+        rec.clubs.get(row.club).add(name);
+      }
+    }
+    if(days.size)result[month]=Object.fromEntries([...days].map(([day,rec])=>[day,{total:rec.names.size,clubs:[...rec.clubs].map(([club,names])=>[club,names.size])}]));
+  }
+  return result;
+}
 export function scopedState(data,actor,accounts=[]){
   if(actor.role==='admin'){
     const safe=(role)=>accounts.filter(a=>a.active&&a.role===role).map(a=>({email:a.login,name:a.display_name,clubs:a.clubs||[],studentId:a.student_id}));
@@ -183,7 +204,7 @@ export function scopedState(data,actor,accounts=[]){
   const ids=new Set(selected.map(s=>s.id));
   const only=(source)=>Object.fromEntries(Object.entries(source||{}).map(([m,rows])=>[m,Object.fromEntries(Object.entries(rows).filter(([id])=>ids.has(id)))]));
   const students=selected.map(s=>isCoach?{id:s.id,studentCode:s.studentCode,name:s.name,clb:s.clb,belt:s.belt,enrollmentDate:s.enrollmentDate||'',status:s.status,statusHistory:(s.statusHistory||[]).map(({date,status})=>({date,status}))}:{id:s.id,studentCode:s.studentCode,name:s.name,clb:s.clb,belt:s.belt,enrollmentDate:s.enrollmentDate||'',status:s.status,statusHistory:(s.statusHistory||[]).map(({date,status})=>({date,status})),baseFee:s.baseFee,discount:s.discount});
-  return {...emptyState(),students,attendance:only(data.attendance),tuition:isCoach?{}:only(data.tuition),bankInfo:isCoach?emptyState().bankInfo:data.bankInfo,logo:data.logo,logoScale:data.logoScale};
+  return {...emptyState(),...(isCoach?{coachAttendanceStats:coachAttendanceSummary(data.coachPayroll,actor.clubs)}:{}),students,attendance:only(data.attendance),tuition:isCoach?{}:only(data.tuition),bankInfo:isCoach?emptyState().bankInfo:data.bankInfo,logo:data.logo,logoScale:data.logoScale};
 }
 export function mergeCoach(data,actor,submitted){
   if(actor.role!=='coach')throw new AppError(403,'Không có quyền.');

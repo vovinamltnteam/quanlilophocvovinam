@@ -993,8 +993,19 @@ const THEME_KEY='vvn_theme_v6';
     }
 
 
+    function statusBlocksStudentDeletion(st,today=dateVN()){
+      return !!(st.statusHistory?.length&&(statusOn(st,today)!=='Nghỉ học'||st.statusHistory.some(e=>e.date>today)));
+    }
+    function studentDeletionBlockReason(st){
+      const hasAttendance=Object.values(appData.attendance||{}).some(rows=>Object.values(rows[st.id]||{}).some(Boolean));
+      const hasTuition=Object.values(appData.tuition||{}).some(rows=>Object.hasOwn(rows,st.id));
+      if(hasAttendance||hasTuition)return 'Còn dữ liệu '+(hasAttendance&&hasTuition?'điểm danh và học phí':hasAttendance?'điểm danh':'học phí')+' ở một hoặc nhiều tháng. Nếu cần xóa, hãy sao lưu và Reset cá nhân > Toàn bộ thời gian, chọn Điểm danh và Học phí.';
+      if(statusBlocksStudentDeletion(st))return 'Lịch sử trạng thái chưa kết thúc ở Nghỉ học hoặc còn lịch thay đổi trong tương lai. Hãy cập nhật Nghỉ học có hiệu lực trước.';
+      return '';
+    }
     function historyProtectedStudents(){
-      const protectedIds=new Set(appData.students.filter(s=>s.statusHistory?.length).map(s=>s.id));
+      const today=dateVN();
+      const protectedIds=new Set(appData.students.filter(s=>statusBlocksStudentDeletion(s,today)).map(s=>s.id));
       for(const rows of Object.values(appData.attendance||{}))
         for(const [id,days] of Object.entries(rows||{}))
           if(Object.values(days||{}).some(Boolean))protectedIds.add(id);
@@ -1069,11 +1080,11 @@ const THEME_KEY='vvn_theme_v6';
       const protectedIds=historyProtectedStudents();
       const eligible=selected.filter(s=>!protectedIds.has(s.id));
       const skipped=selected.length-eligible.length;
-      if(!eligible.length)return showToast('Các môn sinh được chọn đều có lịch sử trạng thái, điểm danh hoặc học phí. Hãy chuyển sang Nghỉ học.','warning');
+      if(!eligible.length)return showToast('Chưa có môn sinh đủ điều kiện xóa. '+studentDeletionBlockReason(selected[0]),'warning');
       const names=eligible.slice(0,5).map(s=>s.name+' ('+s.studentCode+')').join('\n');
       const more=eligible.length>5?'\n… và '+(eligible.length-5)+' môn sinh khác.':'';
-      const note=skipped?'\n\nGiữ lại '+skipped+' môn sinh đã có lịch sử trạng thái, điểm danh hoặc học phí.':'';
-      if(!confirm('XÓA VĨNH VIỄN '+eligible.length+' môn sinh?\n\n'+names+more+note+'\n\nTài khoản liên quan sẽ bị khóa. Không thể hoàn tác trực tiếp.'))return;
+      const note=skipped?'\n\nGiữ lại '+skipped+' môn sinh chưa đủ điều kiện (còn điểm danh, học phí hoặc lịch trạng thái chưa kết thúc).':'';
+      if(!confirm('XÓA VĨNH VIỄN '+eligible.length+' môn sinh?\n\n'+names+more+note+'\n\nHồ sơ và lịch sử trạng thái của các môn sinh này sẽ bị xóa. Tài khoản liên quan sẽ bị khóa. Không thể hoàn tác trực tiếp.'))return;
       setBusy(true);
       updateStudentSelectionUI();
       try{
@@ -2306,10 +2317,9 @@ const THEME_KEY='vvn_theme_v6';
       if(!guard('admin')||busy||!safeId(stuId))return;
       const st=appData.students.find(s=>s.id===stuId);if(!st)return showToast('Không tìm thấy môn sinh.','warning');
       // Inform the admin early; the server repeats these checks on locked, current data.
-      const hasAttendance=Object.values(appData.attendance||{}).some(rows=>Object.values(rows[stuId]||{}).some(Boolean));
-      const hasTuition=Object.values(appData.tuition||{}).some(rows=>Object.hasOwn(rows,stuId));
-      if(hasAttendance||hasTuition||st.statusHistory?.length)return showToast('Không thể xóa môn sinh đã có lịch sử trạng thái, điểm danh hoặc học phí. Hãy chuyển sang Nghỉ học.','warning');
-      if(!confirm('XÓA VĨNH VIỄN môn sinh '+st.name+' ('+st.studentCode+')? Hồ sơ sẽ bị xóa khỏi danh sách và tài khoản môn sinh liên quan sẽ bị khóa. Thao tác này không thể hoàn tác trực tiếp.'))return;
+      const blocked=studentDeletionBlockReason(st);
+      if(blocked)return showToast(blocked,'warning');
+      if(!confirm('XÓA VĨNH VIỄN môn sinh '+st.name+' ('+st.studentCode+')? Hồ sơ và lịch sử trạng thái sẽ bị xóa khỏi danh sách, tài khoản môn sinh liên quan sẽ bị khóa. Thao tác này không thể hoàn tác trực tiếp.'))return;
       setBusy(true);
       try{
         acceptSnapshot(await api('student_delete',{studentId:stuId,revision}));

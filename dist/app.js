@@ -2,6 +2,7 @@ const THEME_KEY='vvn_theme_v6';
     const REMEMBER_LOGIN_KEY='vvn_saved_username_v6';
     let portalChildId='',loginInFlight=false,parentEditingPhone='',candidatePhone='',logoReadVersion=0;
     let rolePreview=null;
+    let v8={enabled:false,lockedMonths:[],reservedCodes:[]};
     function normalizeMobile(value){
       if(typeof value!=='string'||value.length>40)return '';
       let s=value.trim().replace(/[\s.()-]/g,'');
@@ -74,7 +75,7 @@ const THEME_KEY='vvn_theme_v6';
       const baseFee=money(rec.baseFee, money(st.baseFee,300000)), discount=Math.min(baseFee,money(rec.discount,money(st.discount)));
       const absRate=getStudentAbsenceRate(st.id,m);
       const notEnrolled=!tuitionEnrolled(st,m);
-      const isExempt=notEnrolled||!rec.paid&&(!tuitionActiveInMonth(st,m)||absRate>=80||baseFee-discount===0);
+      const isExempt=notEnrolled||!rec.paid&&(!tuitionActiveInMonth(st,m)||absRate>=80&&(!v8.enabled||m<currentMonthVN())||baseFee-discount===0);
       return {rec,baseFee,discount,absRate,isExempt,notEnrolled,mustPay:isExempt?0:money(rec.paid?rec.amount:null,baseFee-discount)};
     }
     function csvCell(v) { let x=String(v??''); if (/^\s*[=+@-]/.test(x)||/^[\t\r\n]/.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; }
@@ -186,6 +187,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     function acceptSnapshot(result){
       currentSession=result.session;
+      v8=result.v8||{enabled:false,lockedMonths:[],reservedCodes:[]};
       if(rolePreview&&result.preview)rolePreview=result.preview;
       revision=result.revision;appData={...emptyData(),...(result.data||{})};lastConfirmed=structuredClone(appData);
       document.getElementById('saveState').textContent='Đã đồng bộ';
@@ -217,7 +219,7 @@ const THEME_KEY='vvn_theme_v6';
       const dateDialog=document.getElementById('tuitionDateDialog');if(dateDialog?.open)dateDialog.close();tuitionDateEdit=null;
       const coachDialog=document.getElementById('coachPayDialog');if(coachDialog?.open)coachDialog.close();coachPayDraft=null;resetCoachPayBulk();document.getElementById('coachPayrollSection')?.remove?.();
       theoryRequest++;theoryAdminFiles=[];theoryUploadBelts=[];theoryEditBelts=[];theoryEditingFile=null;document.getElementById('theoryEditForm')?.reset();if(document.getElementById('theoryEditDialog')?.open)document.getElementById('theoryEditDialog').close();document.getElementById('theoryUploadForm')?.reset();syncTheoryFileSelection();for(const id of ['theoryAdminList','theorySpace','theoryUploadProgress','theoryBeltOptions','theoryBeltChoices','theoryEditBeltChoices','theoryBeltCount','theoryEditBeltCount']){const el=document.getElementById(id);if(el)el.textContent='';}
-      logoReadVersion++;currentSession=null;appData=emptyData();lastConfirmed=emptyData();revision=0;portalChildId='';parentEditingPhone='';candidatePhone='';
+      logoReadVersion++;v8={enabled:false,lockedMonths:[],reservedCodes:[]};document.getElementById('v8Dialog')?.remove?.();currentSession=null;appData=emptyData();lastConfirmed=emptyData();revision=0;portalChildId='';parentEditingPhone='';candidatePhone='';
       selectedStudentIds.clear();visibleStudentIds=[];updateStudentSelectionUI();
       currentReceiptCtx=null;
       v7CloseMenu();v7AttendanceMode='';v7AttendanceDay='';
@@ -806,7 +808,7 @@ const THEME_KEY='vvn_theme_v6';
       if (tabId === 'ledger') renderLedger();
       if (tabId === 'settings') renderSettings();
       if (tabId === 'theory') loadTheoryAdmin();
-      v7TagScrollTables();v7CloseMenu();
+      renderV8Panel(tabId);v7TagScrollTables();v7CloseMenu();
       if (window.lucide) lucide.createIcons();
     }
 
@@ -941,6 +943,7 @@ const THEME_KEY='vvn_theme_v6';
         <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-slate-700"><div class="text-[11px] font-bold text-slate-500 uppercase">Còn thiếu</div><div class="text-xl font-extrabold text-rose-600 mt-1">${formatVND(dueAmt)}</div></div>`;
 
       v7RenderDashboard();
+      if(v8.enabled)renderV8Cash(m);
       if (window.Chart) {
         if (beltChartInstance) beltChartInstance.destroy();
         beltChartInstance = new Chart(document.getElementById('beltChart'), {
@@ -1050,7 +1053,7 @@ const THEME_KEY='vvn_theme_v6';
       document.querySelectorAll('[data-student-select]').forEach(el=>{el.checked=selectedStudentIds.has(el.dataset.studentSelect);el.disabled=!isAdmin||busy;});
       document.querySelectorAll('[data-student-selection-row]').forEach(el=>{el.classList.toggle('bg-blue-50',selectedStudentIds.has(el.dataset.studentSelectionRow));el.classList.toggle('dark:bg-blue-900/40',selectedStudentIds.has(el.dataset.studentSelectionRow));});
       const countEl=document.getElementById('selectedStudentCount');if(countEl)countEl.textContent='Đã chọn: '+count+' môn sinh';
-      const deleteBtn=document.getElementById('deleteSelectedStudentsBtn');if(deleteBtn){deleteBtn.disabled=!isAdmin||busy||count===0;deleteBtn.textContent='Xóa đã chọn ('+count+')';}
+      const deleteBtn=document.getElementById('deleteSelectedStudentsBtn');if(deleteBtn){deleteBtn.disabled=!isAdmin||busy||count===0;deleteBtn.textContent=(v8.enabled?'Chuyển vào thùng rác (':'Xóa đã chọn (')+count+')';}
       const clearBtn=document.getElementById('clearStudentSelectionBtn');if(clearBtn)clearBtn.disabled=!isAdmin||busy||count===0;
     }
     function toggleStudentSelection(id,checked){
@@ -1091,18 +1094,18 @@ const THEME_KEY='vvn_theme_v6';
       const visible=new Set(visibleStudentIds);
       const selected=appData.students.filter(s=>selectedStudentIds.has(s.id)&&visible.has(s.id)&&safeId(s.id));
       if(!selected.length)return showToast('Hãy chọn môn sinh cần xóa.','warning');
-      const protectedIds=historyProtectedStudents();
+      const protectedIds=v8.enabled?new Set():historyProtectedStudents();
       const eligible=selected.filter(s=>!protectedIds.has(s.id));
       const skipped=selected.length-eligible.length;
       if(!eligible.length)return showToast('Chưa có môn sinh đủ điều kiện xóa. '+studentDeletionBlockReason(selected[0]),'warning');
       const names=eligible.slice(0,5).map(s=>s.name+' ('+s.studentCode+')').join('\n');
       const more=eligible.length>5?'\n… và '+(eligible.length-5)+' môn sinh khác.':'';
       const note=skipped?'\n\nGiữ lại '+skipped+' môn sinh chưa đủ điều kiện (còn điểm danh, học phí hoặc lịch trạng thái chưa kết thúc).':'';
-      if(!confirm('XÓA VĨNH VIỄN '+eligible.length+' môn sinh?\n\n'+names+more+note+'\n\nHồ sơ và lịch sử trạng thái của các môn sinh này sẽ bị xóa. Tài khoản liên quan sẽ bị khóa. Không thể hoàn tác trực tiếp.'))return;
+      if(v8.enabled?!confirm('Chuyển '+eligible.length+' môn sinh vào thùng rác? Hồ sơ, điểm danh và học phí sẽ tạm không xuất hiện trong báo cáo; tài khoản bị khóa. Có thể khôi phục hồ sơ và dữ liệu sau. Dữ liệu tháng đã khóa sẽ không được chuyển.\n\n'+names+more):!confirm('XÓA VĨNH VIỄN '+eligible.length+' môn sinh?\n\n'+names+more+note+'\n\nHồ sơ và lịch sử trạng thái của các môn sinh này sẽ bị xóa. Tài khoản liên quan sẽ bị khóa. Không thể hoàn tác trực tiếp.'))return;
       setBusy(true);
       updateStudentSelectionUI();
       try{
-        const result=await api('students_delete',{studentIds:eligible.map(s=>s.id),revision});
+        const result=await api('students_delete',{studentIds:eligible.map(s=>s.id),revision,...(v8.enabled?{confirmed:true}:{})});
         acceptSnapshot(result);
         selectedStudentIds.clear();
         renderStudents();
@@ -1969,7 +1972,7 @@ const THEME_KEY='vvn_theme_v6';
       d.innerHTML=`<div class="p-5 space-y-4"><div class="flex items-start justify-between gap-3"><div><h2 id="studentUpdateTitle" class="text-xl font-extrabold text-vvnBlue dark:text-vvnYellow"></h2><p id="studentUpdateSubtitle" class="mt-1 text-sm text-slate-500"></p></div><button type="button" id="studentUpdateClose" onclick="clearStudentUpdateDialog()" class="px-3 py-2 rounded-lg bg-slate-100 text-slate-700 font-bold" aria-label="Đóng">✕</button></div>
       <fieldset id="studentUpdateFields" class="space-y-4">
       <div id="studentUpdateImportSection" class="space-y-2"><label for="studentUpdateImportMode" class="block font-bold text-sm">Chế độ nhập</label><select id="studentUpdateImportMode" onchange="changeStudentUpdateImportMode()" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-900"><option value="existing">Chỉ cập nhật mã số đã có</option><option value="merge">Thêm mới và cập nhật theo mã số</option></select><label for="studentUpdateFile" class="block font-bold text-sm">Chọn file Excel (.xlsx)</label><input id="studentUpdateFile" type="file" accept=".xlsx" onchange="previewStudentUpdateFile(event)" class="block max-w-full text-sm"/><p class="text-xs text-slate-500">Mã cũ: cập nhật ô có dữ liệu. Mã mới: thêm hồ sơ (cần họ tên). Ô trống giữ nguyên. Học phí khớp mã số + tháng. Có thể dùng 1 sheet Môn sinh hoặc Học phí; chỉ cần Mã số và các cột cần sửa (Học phí cần thêm Tháng học).</p></div>
-      <div id="studentUpdateResetSection" class="space-y-3"><div class="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 p-3 text-sm"><b>Chỉ reset môn sinh đang chọn.</b> Hồ sơ, mã số, tài khoản và lịch sử trạng thái vẫn giữ nguyên. Dữ liệu đã xóa không thể hoàn tác trực tiếp.</div>
+      <div id="studentUpdateResetSection" class="space-y-3"><div class="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 p-3 text-sm"><b>Chỉ reset môn sinh đang chọn.</b> Hồ sơ, mã số, tài khoản và lịch sử trạng thái vẫn giữ nguyên. Dữ liệu đã xóa cần khôi phục từ bản sao lưu.</div>
       <label class="block text-sm font-bold" for="studentUpdateScope">Phạm vi thời gian</label><select id="studentUpdateScope" onchange="renderIndividualResetSummary()" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-900"></select>
       <div class="flex flex-wrap gap-5"><label class="flex items-center gap-2 text-sm"><input type="checkbox" id="studentUpdateAttendance" onchange="renderIndividualResetSummary()"/> Điểm danh</label><label class="flex items-center gap-2 text-sm"><input type="checkbox" id="studentUpdateTuition" onchange="renderIndividualResetSummary()"/> Học phí</label></div></div>
       <div id="studentUpdatePreview" class="rounded-xl bg-slate-50 dark:bg-slate-900 p-3 text-sm" aria-live="polite"></div>
@@ -2146,6 +2149,7 @@ const THEME_KEY='vvn_theme_v6';
       document.getElementById('studentModalTitle').textContent = s ? 'Cập nhật môn sinh' : 'Thêm môn sinh mới';
       document.getElementById('stuEditId').value = s?.id || '';
       document.getElementById('stuCode').value = s?.studentCode || nextCode();
+      document.getElementById('stuCode').readOnly=!!s&&v8.enabled;
       document.getElementById('stuName').value = s?.name || '';
       document.getElementById('stuDob').value = s?.dob || '';
       document.getElementById('stuBirthYear').value = s?.birthYear || '';
@@ -2331,12 +2335,12 @@ const THEME_KEY='vvn_theme_v6';
       if(!guard('admin')||busy||!safeId(stuId))return;
       const st=appData.students.find(s=>s.id===stuId);if(!st)return showToast('Không tìm thấy môn sinh.','warning');
       // Inform the admin early; the server repeats these checks on locked, current data.
-      const blocked=studentDeletionBlockReason(st);
+      const blocked=v8.enabled?'':studentDeletionBlockReason(st);
       if(blocked)return showToast(blocked,'warning');
-      if(!confirm('XÓA VĨNH VIỄN môn sinh '+st.name+' ('+st.studentCode+')? Hồ sơ và lịch sử trạng thái sẽ bị xóa khỏi danh sách, tài khoản môn sinh liên quan sẽ bị khóa. Thao tác này không thể hoàn tác trực tiếp.'))return;
+      if(v8.enabled?!confirm('Chuyển '+st.name+' ('+st.studentCode+') vào thùng rác? Điểm danh và học phí của hồ sơ tạm không xuất hiện trong báo cáo; tài khoản bị khóa. Có thể khôi phục sau. Dữ liệu tháng đã khóa sẽ không được chuyển.'):!confirm('XÓA VĨNH VIỄN môn sinh '+st.name+' ('+st.studentCode+')? Hồ sơ và lịch sử trạng thái sẽ bị xóa khỏi danh sách, tài khoản môn sinh liên quan sẽ bị khóa. Thao tác này không thể hoàn tác trực tiếp.'))return;
       setBusy(true);
       try{
-        acceptSnapshot(await api('student_delete',{studentId:stuId,revision}));
+        acceptSnapshot(await api('student_delete',{studentId:stuId,revision,...(v8.enabled?{confirmed:true}:{})}));
         renderStudents();showToast('Đã xóa môn sinh khỏi danh sách.');
       }catch(e){
         if(e.status===401)clearLocalSession();
@@ -2602,7 +2606,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     function attendanceCellProps(s,sess,today){
       const val=attendanceValue(s.id,sess.key),beforeEnrollment=!!s.enrollmentDate&&sess.key<s.enrollmentDate,status=beforeEnrollment?'Chưa vào học':statusOn(s,sess.key),off=status!=='Đang học',pending=attendanceDrafts.has(attendanceKey(s.id,sess.key));
-      return {text:val||(beforeEnrollment?'—':off?'N':'-'),label:s.name+' - '+sess.dateLabel+': '+(!val&&off?status:attendanceStatusLabel(val))+(pending?' · Chưa xác nhận lưu':''),title:sess.dayLabel+' '+sess.dateLabel+(off?' · '+status:sess.key>today?' · Chưa đến ngày học':' · '+attendanceStatusLabel(val))+(pending?' · Chưa xác nhận lưu':''),disabled:!!rolePreview||sess.key>today||off,cls:'w-8 h-8 rounded-lg font-extrabold '+attendanceCellClass(val)+(pending?' ring-2 ring-amber-400 ring-offset-1':'')};
+      return {text:val||(beforeEnrollment?'—':off?'N':'-'),label:s.name+' - '+sess.dateLabel+': '+(!val&&off?status:attendanceStatusLabel(val))+(pending?' · Chưa xác nhận lưu':''),title:sess.dayLabel+' '+sess.dateLabel+(off?' · '+status:sess.key>today?' · Chưa đến ngày học':' · '+attendanceStatusLabel(val))+(pending?' · Chưa xác nhận lưu':''),disabled:!!rolePreview||monthLocked(sess.key.slice(0,7))||sess.key>today||off,cls:'w-8 h-8 rounded-lg font-extrabold '+attendanceCellClass(val)+(pending?' ring-2 ring-amber-400 ring-offset-1':'')};
     }
     function renderAttendanceTable() {
       configureExcusedAttendanceUI();
@@ -2663,9 +2667,10 @@ const THEME_KEY='vvn_theme_v6';
       const owner=currentSession.id,epoch=attendanceEpoch,batch=new Map(attendanceDrafts);
       attendanceFlight=batch;updateAttendanceSyncUI();
       try{
-        const result=await api('save',{revision,data:withAttendanceDrafts(batch)});
+        const usePatch=v8.enabled;
+        const result=usePatch?await api('attendance_patch',{revision,edits:[...batch.values()].map(({id,day,value})=>({id,day,value}))}):await api('save',{revision,data:withAttendanceDrafts(batch)});
         if(epoch!==attendanceEpoch||currentSession?.id!==owner)return;
-        acceptSnapshot(result);
+        if(usePatch){appData=withAttendanceDrafts(batch);revision=result.revision;lastConfirmed=structuredClone(appData);}else acceptSnapshot(result);
         // New taps made during the request remain queued. Only server-confirmed values are removed.
         for(const [key,e] of attendanceDrafts){
           const confirmed=attendanceConfirmed(e.id,e.day);
@@ -2675,7 +2680,7 @@ const THEME_KEY='vvn_theme_v6';
       }catch(e){
         if(epoch!==attendanceEpoch||currentSession?.id!==owner)return;
         if(e.status===401){clearLocalSession();showToast('Phiên đăng nhập đã hết hạn. Điểm danh chưa xác nhận lưu; đăng nhập lại và kiểm tra.','error');return;}
-        attendanceError=e.status===409?'Dữ liệu đã thay đổi ở thiết bị khác. Thử lưu lại để kiểm tra xung đột.':'Không xác nhận được lượt lưu. Kiểm tra kết nối rồi thử lại.';
+        attendanceError=e.status===409?(v8.enabled?e.message:'Dữ liệu đã thay đổi ở thiết bị khác. Thử lưu lại để kiểm tra xung đột.'):'Không xác nhận được lượt lưu. Kiểm tra kết nối rồi thử lại.';
         showToast('Điểm danh còn thay đổi chưa xác nhận lưu.','warning');
       }finally{
         if(epoch===attendanceEpoch&&currentSession?.id===owner){
@@ -2697,7 +2702,7 @@ const THEME_KEY='vvn_theme_v6';
         const students=new Map(appData.students.map(s=>[s.id,s]));
         for(const [key,e] of attendanceDrafts){
           const current=attendanceConfirmed(e.id,e.day),student=students.get(e.id);
-          if(!student||!canAttend(student,e.day)||e.day>dateVN()||current!==e.base&&current!==e.value){conflicts++;continue;}
+          if(!student||monthLocked(e.day.slice(0,7))||!canAttend(student,e.day)||e.day>dateVN()||current!==e.base&&current!==e.value){conflicts++;continue;}
           if(current===e.value)attendanceDrafts.delete(key);
           else attendanceDrafts.set(key,{...e,base:current});
         }
@@ -2728,7 +2733,7 @@ const THEME_KEY='vvn_theme_v6';
       }
     }
     function cycleAttendance(stuId,dateKey){
-      if(rolePreview)return;
+      if(rolePreview||monthLocked(dateKey.slice(0,7)))return;
       if(busy&&!attendanceOwnsBusy||attendanceRecovering)return;
       if(!canAttend(appData.students.find(s=>s.id===stuId),dateKey)||dateKey>dateVN()||!getScheduleDatesForMonth(getCurrentMonth(),attendanceSchedule).some(x=>x.key===dateKey))return;
       const cur=attendanceValue(stuId,dateKey);
@@ -2737,7 +2742,7 @@ const THEME_KEY='vvn_theme_v6';
       updateAttendanceSyncUI();scheduleAttendanceSave();
     }
     function markAllAttendance(val){
-      if(rolePreview)return;
+      if(rolePreview||blockLockedMonth(getCurrentMonth()))return;
       if(busy&&!attendanceOwnsBusy||attendanceRecovering||!['','C','L'].includes(val)||!allowed('admin')&&!allowed('coach'))return;
       const dates=selectedBulkDays('student');
       if(!validBulkDays('student',dates))return showToast('Chọn một hoặc nhiều buổi đã đến hạn trong lịch đang chọn.','warning');
@@ -2798,6 +2803,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     async function updateStudentFeeField(stuId, field, value) {
+      if(blockLockedMonth(getCurrentMonth()))return;
       if(!guard('admin'))return;
       const s=appData.students.find(x=>x.id===stuId),m=getCurrentMonth();if(!s)return;
       const f=feeInfo(s,m);if(f.notEnrolled){showToast('Tháng này trước ngày vào học, không phát sinh học phí.','warning');renderTuitionTable();return;}if(f.rec.paid){showToast('Học phí đã thu. Hủy xác nhận trước khi điều chỉnh.','warning');renderTuitionTable();return;}
@@ -2879,6 +2885,7 @@ const THEME_KEY='vvn_theme_v6';
       if(el){el.textContent=message;el.classList.toggle('hidden',!message);}
     }
     function openTuitionDateDialog(stuId,month){
+      if(blockLockedMonth(month))return;
       if(!guard('admin')||busy||tuitionDateSaving||!safeId(stuId)||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month))return;
       const s=appData.students.find(x=>x.id===stuId),rec=appData.tuition[month]?.[stuId];
       if(!s||!rec?.paid)return showToast('Chỉ được chỉnh ngày của khoản học phí đã thu.','warning');
@@ -2925,6 +2932,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     async function updateTuitionPaidDate(stuId,month,value,original){
+      if(blockLockedMonth(month))return;
       if(!guard('admin')||busy)return false;
       if(!safeId(stuId)||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)||typeof value!=='string'||xlsxDateSerial(value)===null||value>dateVN()){
         tuitionDateError('Chọn ngày hợp lệ, không sau ngày hôm nay.');return false;
@@ -3135,6 +3143,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     async function togglePaid(stuId) {
+      if(blockLockedMonth(getCurrentMonth()))return;
       if(!guard('admin'))return;
       const s=appData.students.find(x=>x.id===stuId),m=getCurrentMonth();if(!s)return;
       const f=feeInfo(s,m);
@@ -3307,6 +3316,7 @@ const THEME_KEY='vvn_theme_v6';
       updateCoachPayBulkUI();
     }
     async function applyCoachPayBulk(mode){
+      if(blockLockedMonth(getCurrentMonth()))return;
       if(!guard('admin')||busy||!['mark','clear'].includes(mode))return false;
       const month=getCurrentMonth(),dates=selectedBulkDays('coach');
       if(month!==coachPayBulkMonth||!coachPayMonthValid(month)||!validBulkDays('coach',dates)){
@@ -3436,6 +3446,7 @@ const THEME_KEY='vvn_theme_v6';
       const el=document.getElementById('coachPayError');if(el){el.textContent=message;el.classList.toggle('hidden',!message);}
     }
     function openCoachPayEditor(id='',month=getCurrentMonth()){
+      if(blockLockedMonth(month))return;
       if(!guard('admin')||busy||coachPaySaving||!coachPayMonthValid(month))return;
       const existing=id?coachPayRow(month,id):null;if(id&&!existing)return showToast('Không tìm thấy HLV.','warning');
       const d=ensureCoachPayDialog();
@@ -3514,6 +3525,7 @@ const THEME_KEY='vvn_theme_v6';
       finally{coachPaySaving=false;controls.forEach(([el,disabled])=>el.disabled=disabled);save.textContent='Lưu chấm công';}
     }
     async function confirmCoachPay(id,month){
+      if(blockLockedMonth(month))return;
       if(!guard('admin')||busy||!coachPayMonthValid(month))return;
       const row=coachPayRow(month,id);if(!row||row.paidDate)return;
       const date=document.getElementById('coach-pay-date-'+id)?.value||'',{total}=coachPayTotals(row);
@@ -3525,6 +3537,7 @@ const THEME_KEY='vvn_theme_v6';
       renderLedger();showToast('Đã ghi nhận chi HLV vào sổ quỹ.');
     }
     async function cancelCoachPay(id,month){
+      if(blockLockedMonth(month))return;
       if(!guard('admin')||busy)return;
       const row=coachPayRow(month,id);if(!row?.paidDate)return;
       if(!confirm('Hủy xác nhận chi cho '+row.name+'? Khoản ghi sổ sẽ được bỏ; thao tác này không hoàn tiền hoặc hủy chuyển khoản ngân hàng.'))return;
@@ -3534,6 +3547,7 @@ const THEME_KEY='vvn_theme_v6';
       renderLedger();showToast('Đã hủy xác nhận; có thể chỉnh sửa chấm công.');
     }
     async function clearCoachPayMonth(id=null,month=getCurrentMonth()){
+      if(blockLockedMonth(month))return;
       if(!guard('admin')||busy||!coachPayMonthValid(month)||month!==getCurrentMonth())return false;
       const rows=coachPayRows(month);
       let selected;
@@ -3566,6 +3580,7 @@ const THEME_KEY='vvn_theme_v6';
       return true;
     }
     async function deleteCoachPay(id,month){
+      if(blockLockedMonth(month))return;
       if(!guard('admin')||busy)return;
       const row=coachPayRow(month,id);if(!row||row.paidDate||coachPayTotals(row).sessions)return showToast('Chỉ xóa dòng chưa chi và chưa có buổi chấm công.','warning');
       if(!confirm('Xóa dòng chấm công '+row.name+' khỏi tháng '+formatMonthDisplay(month)+'?'))return;
@@ -3574,6 +3589,7 @@ const THEME_KEY='vvn_theme_v6';
       renderLedger();
     }
     async function copyPreviousCoachPay(){
+      if(blockLockedMonth(getCurrentMonth()))return;
       if(!guard('admin')||busy)return;
       const month=getCurrentMonth();if(!coachPayMonthValid(month))return;
       const d=new Date(month+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()-1);
@@ -3603,7 +3619,7 @@ const THEME_KEY='vvn_theme_v6';
 
     async function addLedgerEntry(e) {
       if(!guard('admin'))return;
-      e.preventDefault();
+      e.preventDefault();if(blockLockedMonth(getCurrentMonth()))return;
       const category = document.getElementById('ledgerCategory').value;
       if(category==='coach_pay')return showToast('Ghi chi HLV bằng mục Chấm công & chi tiền huấn luyện viên.','warning');
       const note = document.getElementById('ledgerNote').value.trim();
@@ -3625,6 +3641,7 @@ const THEME_KEY='vvn_theme_v6';
 
     async function deleteLedger(id) {
       if(!guard('admin'))return;
+      if(blockLockedMonth(appData.ledger.find(l=>l.id===id)?.date?.slice(0,7)))return;
       if(appData.ledger.some(l=>l.id===id&&l.category==='coach_pay'))return showToast('Hủy xác nhận chi ở bảng HLV, không xóa trực tiếp sổ quỹ.','warning');
       if(!confirm('Xóa giao dịch khỏi sổ quỹ?'))return;
       appData.ledger = appData.ledger.filter(x => x.id !== id);
@@ -3929,6 +3946,7 @@ const THEME_KEY='vvn_theme_v6';
       try{
         if(file.size>2_700_000)throw Error('File quá lớn.');
         const data=JSON.parse(await file.text());if(!validBackup(data))throw Error('File sao lưu không hợp lệ.');
+        if(v8.enabled){if(!confirm('Khôi phục '+data.students.length+' hồ sơ cùng dữ liệu nghiệp vụ từ file JSON? Dữ liệu hiện tại sẽ được sao lưu trước. Không nhập tài khoản/mật khẩu.'))return;const d=ensureV8Dialog();if(!d.open)d.showModal();d.querySelector('#v8Body').textContent='Khôi phục từ '+file.name+' · '+data.students.length+' hồ sơ môn sinh';d.querySelector('#v8Error').textContent='';v8Pending={action:'v8_restore_file',params:{data:{...data,coachPayroll:data.coachPayroll??appData.coachPayroll},confirmation:'KHOI PHUC'},tab:'data'};d.querySelector('#v8AuthNote').textContent='Nhập mật khẩu Admin để xác nhận khôi phục file JSON. Dữ liệu tháng khóa sổ không được sửa.';d.querySelector('#v8Auth').classList.remove('hidden');d.querySelector('#v8Password').focus();return;}
         if(!confirm('Khôi phục hồ sơ, điểm danh, học phí và sổ quỹ trên máy chủ? Tài khoản và mật khẩu cũ không được nhập.'))return;
         const {adminAccounts,coachAccounts,studentAccounts,parentAccounts,...records}=data;
         appData={...emptyData(),coachPayroll:appData.coachPayroll||{},...records,students:records.students.map(({password,pass,...st})=>st)};
@@ -3940,7 +3958,79 @@ const THEME_KEY='vvn_theme_v6';
       try{const {rows}=await api('audit');downloadExcelTable('nhat-ky-'+dateVN()+'.xlsx',[['Thời gian','Tài khoản','Thao tác','Phiên bản'],...rows.map(x=>[x.created_at,x.display_name,x.event,x.revision])],{sheetName:'Nhật ký',widths:[30,30,46,16],centerCols:[3]});}catch(e){showToast(e.message,'error');}
     }
 
-    function nextCode(){let i=1;const codes=new Set(appData.students.map(s=>normalizeVN(s.studentCode)));while(codes.has(normalizeVN('VVN-'+String(i).padStart(3,'0'))))i++;return 'VVN-'+String(i).padStart(3,'0');}
+
+    function monthLocked(m){return v8.enabled&&v8.lockedMonths.includes(m);}
+    function blockLockedMonth(m){if(monthLocked(m)){showToast('Tháng '+formatMonthDisplay(m)+' đã khóa sổ. Admin cần mở khóa trước khi sửa.','warning');return true;}return false;}
+    function renderV8Cash(m){
+      const el=document.getElementById('kpiCards');if(!el)return;
+      let fees=0,other=0,expense=0,coach=0;
+      for(const rows of Object.values(appData.tuition))for(const f of Object.values(rows))if(f.paid&&String(f.paidAt||'').slice(0,7)===m)fees+=money(f.amount);
+      for(const r of appData.ledger)if(r.date?.slice(0,7)===m){if(['gear_sale','other_in'].includes(r.category))other+=money(r.amount);else {expense+=money(r.amount);if(r.category==='coach_pay')coach+=money(r.amount);}}
+      const today=dateVN(),paused=appData.students.filter(s=>statusOn(s,today)==='Tạm nghỉ').length,retired=appData.students.filter(s=>statusOn(s,today)==='Nghỉ học').length;
+      el.insertAdjacentHTML('beforeend','<div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700"><div class="text-xs font-bold text-slate-500">Tạm nghỉ / Nghỉ học (hôm nay)</div><div class="text-xl font-extrabold text-amber-600 mt-1">'+paused+' / '+retired+'</div></div>');
+      const cards=[['Thực thu học phí (ngày đóng)',fees],['Tổng thu thực tế',fees+other],['Tổng chi thực tế',expense],['Trong đó chi HLV',coach],['Chênh lệch thu – chi',fees+other-expense]];
+      el.insertAdjacentHTML('beforeend',cards.map(([name,val])=>'<div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700"><div class="text-xs font-bold text-slate-500">'+name+'</div><div class="text-xl font-extrabold '+(val<0?'text-rose-600':'text-emerald-600')+' mt-1">'+formatVND(val)+'</div></div>').join(''));
+    }
+    function renderV8Panel(tab){
+      const panel=document.getElementById('tab-'+tab);if(!panel)return;
+      panel.querySelector?.('.v8-panel')?.remove();
+      if(rolePreview||!currentSession)return;
+      const admin=allowed('admin'),locked=monthLocked(getCurrentMonth());
+      if(!v8.enabled){if(admin&&tab==='settings'){const box=document.createElement('div');box.className='v8-panel rounded-xl bg-amber-50 text-amber-900 p-4';box.textContent='V8 chưa được kích hoạt. Chạy SQL 005_v8_stability.sql trong Supabase rồi tải lại.';panel.prepend(box);}return;}
+      if(tab==='students'){
+        const sample=document.querySelector('button[onclick="downloadStudentSampleCSV()"]');if(sample)sample.classList.add('hidden');
+        const upload=document.querySelector('input[onchange="importStudentsCSV(event)"]');if(upload){upload.accept='.csv';const label=[...upload.parentElement.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());if(label)label.textContent=' Nhập CSV cũ (thêm mới) ';}
+      }
+      if(!['students','settings','attendance','tuition','payroll','ledger'].includes(tab))return;
+      const control=admin&&(tab==='settings'||tab==='students');
+      if(!control&&!locked&&tab!=='attendance')return;
+      const box=document.createElement('div');box.className='v8-panel rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 mb-4 flex flex-wrap gap-3 items-center justify-between';
+      const btn=(label,action,cls='bg-slate-100 text-slate-800')=>'<button type="button" class="px-3 py-2 text-sm font-bold rounded-xl '+cls+'" onclick="'+action+'">'+label+'</button>';
+      if(control)box.innerHTML='<div><b class="text-vvnBlue dark:text-vvnYellow">An toàn dữ liệu V8</b><p class="text-xs text-slate-500">Giữ mã số · Khôi phục hồ sơ · Khóa sổ</p></div><div class="flex flex-wrap gap-2">'+btn('Thùng rác / Sao lưu',"openV8Dialog('data')",'bg-vvnBlue text-vvnYellow')+(tab==='settings'?btn('Khóa sổ / Nhật ký',"openV8Dialog('lock')")+btn('Đăng xuất thiết bị khác','v8RevokeSessions()'):'')+'</div>';
+      else box.innerHTML='<div class="font-bold '+(locked?'text-amber-700':'text-emerald-700')+'">'+(locked?'Tháng '+formatMonthDisplay(getCurrentMonth())+' đã khóa sổ · Chỉ xem dữ liệu':'Điểm danh nhanh · Chỉ gửi các ô thay đổi')+'</div>'+(admin&&locked?btn('Quản lý khóa sổ',"openV8Dialog('lock')"):'');
+      panel.prepend(box);
+    }
+    function ensureV8Dialog(){
+      let d=document.getElementById('v8Dialog');if(d)return d;
+      d=document.createElement('dialog');d.id='v8Dialog';d.className='rounded-2xl p-0 max-w-full max-h-[90vh] overflow-auto bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 shadow-2xl border border-slate-200';d.style.width='min(94vw,800px)';
+      d.innerHTML='<div class="p-5 space-y-4"><div class="flex justify-between gap-2 items-center"><h2 class="text-xl font-extrabold text-vvnBlue dark:text-vvnYellow">Quản lý an toàn dữ liệu</h2><button type="button" onclick="document.getElementById(\'v8Dialog\').close()" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-800">Đóng</button></div><div class="flex flex-wrap gap-2"><button class="px-3 py-2 rounded-lg bg-vvnBlue text-vvnYellow font-bold" onclick="loadV8Dialog(\'data\')">Thùng rác / Sao lưu</button><button class="px-3 py-2 rounded-lg bg-slate-100 text-slate-800 font-bold" onclick="loadV8Dialog(\'lock\')">Khóa sổ</button><button class="px-3 py-2 rounded-lg bg-slate-100 text-slate-800 font-bold" onclick="loadV8Dialog(\'audit\')">Nhật ký</button></div><p id="v8Error" class="text-rose-600 text-sm" role="alert"></p><div id="v8Body" class="space-y-4"></div><div id="v8Auth" class="hidden space-y-2 border-t pt-3"><label class="block font-bold" for="v8Password">Mật khẩu Admin</label><input id="v8Password" type="password" autocomplete="current-password" class="w-full border rounded-xl p-3 dark:bg-slate-900"><p id="v8AuthNote" class="text-sm text-amber-700"></p><button class="bg-rose-600 text-white rounded-xl px-4 py-2 font-bold" onclick="v8SubmitAuth()">Xác nhận</button></div></div>';
+      document.body.append(d);d.addEventListener('close',()=>{v8Pending=null;d.querySelector('#v8Password').value='';});return d;
+    }
+    let v8Pending=null,v8Loading=false;
+    function openV8Dialog(tab){if(!allowed('admin')||rolePreview||busy||!v8.enabled)return;const d=ensureV8Dialog();if(!d.open)d.showModal();void loadV8Dialog(tab);}
+    async function loadV8Dialog(tab){
+      if(v8Loading||!allowed('admin')||rolePreview)return;
+      const d=ensureV8Dialog(),body=d.querySelector('#v8Body'),error=d.querySelector('#v8Error');error.textContent='';d.querySelector('#v8Auth').classList.add('hidden');d.querySelector('#v8Password').value='';v8Pending=null;v8Loading=true;
+      body.textContent='Đang tải…';
+      try{
+        if(tab==='lock'){
+          body.innerHTML='<h3 class="font-bold text-lg">Khóa sổ theo tháng</h3><p class="text-sm text-slate-500">Khóa điểm danh, các khoản học phí đã ghi, chấm công, sổ quỹ và giao dịch theo ngày thu/chi. Dự tính học phí vẫn có thể thay đổi khi sửa hồ sơ.</p><input id="v8Month" type="month" value="'+esc(getCurrentMonth())+'" max="'+currentMonthVN()+'" class="border rounded-lg p-2 dark:bg-slate-900"><div class="flex gap-2"><button class="px-4 py-2 rounded-xl bg-vvnBlue text-vvnYellow font-bold" onclick="v8MonthAction(true)">Khóa tháng</button><button class="px-4 py-2 rounded-xl bg-amber-100 text-amber-900 font-bold" onclick="v8MonthAction(false)">Mở khóa</button></div><p class="text-sm">Đang khóa: '+(v8.lockedMonths.map(esc).join(', ')||'Chưa có tháng nào')+'</p>';
+        }else if(tab==='audit'){
+          const {rows}=await api('audit');
+          body.innerHTML='<h3 class="font-bold text-lg">Nhật ký thao tác gần đây</h3><input id="v8AuditFilter" placeholder="Tìm tài khoản hoặc thao tác…" class="w-full border rounded-xl p-2 dark:bg-slate-900" oninput="filterV8Audit(this.value)"><div class="max-h-96 overflow-auto space-y-2">'+rows.map(r=>'<div class="v8-audit-row border-b py-2 text-sm"><b>'+esc(r.display_name||'—')+'</b> · '+esc(r.event)+'<div class="text-xs text-slate-500">'+esc(v8Time(r.created_at))+' · Phiên bản '+esc(r.revision??'—')+'</div></div>').join('')+'</div><button class="px-3 py-2 rounded-xl bg-slate-100 text-slate-800" onclick="exportAuditCSV()">Xuất nhật ký Excel</button>';
+        }else{
+          const {backups,trash}=await api('v8_list');
+          body.innerHTML='<h3 class="font-bold text-lg">Sao lưu trên máy chủ</h3><p class="text-sm text-slate-500">Giữ 8 bản gần nhất; không gồm tài khoản, mật khẩu hoặc tệp lý thuyết. Vẫn nên tải JSON và sao lưu cơ sở dữ liệu riêng.</p><button class="px-4 py-2 rounded-xl bg-vvnBlue text-vvnYellow font-bold" onclick="v8Checkpoint()">Tạo bản sao lưu</button><button class="ml-2 px-3 py-2 rounded-xl bg-slate-100 text-slate-800" onclick="exportBackupJSON()">Tải JSON</button><div class="space-y-2">'+(backups.map(b=>'<div class="border rounded-xl p-3 flex justify-between gap-2 flex-wrap items-center"><div><b>'+esc(b.label)+'</b><div class="text-xs text-slate-500">'+esc(v8Time(b.created_at))+' · Phiên bản '+esc(b.revision)+'</div></div><button class="text-amber-700 font-bold" data-v8-id="'+esc(b.id)+'" onclick="v8PrepareRestore(this.dataset.v8Id)">Khôi phục</button></div>').join('')||'<p class="text-sm text-slate-500">Chưa có bản sao lưu.</p>')+'</div><h3 class="font-bold text-lg border-t pt-4">Thùng rác môn sinh</h3><p class="text-sm text-slate-500">Khôi phục dữ liệu giữ nguyên mã số. Cấp lại mật khẩu và liên kết phụ huynh nếu cần.</p><div class="max-h-80 overflow-auto space-y-2">'+(trash.map(t=>'<div class="border rounded-xl p-3 flex justify-between flex-wrap gap-2"><div><b>'+esc(t.code)+' · '+esc(t.name)+'</b><div class="text-xs text-slate-500">'+esc(t.club)+' · '+esc(v8Time(t.deleted_at))+'</div></div><button data-v8-id="'+esc(t.student_id)+'" class="font-bold text-emerald-700" onclick="v8RestoreStudent(this.dataset.v8Id)">Khôi phục hồ sơ</button></div>').join('')||'<p class="text-sm text-slate-500">Thùng rác trống.</p>')+'</div>';
+        }
+      }catch(e){error.textContent=e.message;body.textContent='';}finally{v8Loading=false;}
+    }
+    function v8Time(v){const d=new Date(v);return Number.isFinite(d.getTime())?d.toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}):'';}
+    function filterV8Audit(q){document.querySelectorAll('.v8-audit-row').forEach(el=>el.hidden=!normalizeVN(el.textContent).includes(normalizeVN(q)));}
+    async function v8Mutation(action,params,tab='data'){
+      if(v8Loading||!allowed('admin')||rolePreview||busy)return;
+      v8Loading=true;const d=ensureV8Dialog(),error=d.querySelector('#v8Error');error.textContent='';
+      try{const r=await api(action,{revision,...params});if(r.session){acceptSnapshot(r);refreshVisible();}showToast('Đã thực hiện thành công.');v8Pending=null;}
+      catch(e){error.textContent=e.message;return;}
+      finally{v8Loading=false;d.querySelector('#v8Password').value='';}
+      await loadV8Dialog(tab);
+    }
+    function v8Checkpoint(){if(confirm('Tạo sao lưu dữ liệu hiện tại? Hệ thống giữ 8 bản gần nhất.'))void v8Mutation('v8_checkpoint',{});}
+    function v8RestoreStudent(id){if(confirm('Khôi phục hồ sơ và dữ liệu đã lưu trong thùng rác? Tài khoản không tự mở lại.'))void v8Mutation('v8_trash_restore',{studentId:id,confirmed:true});}
+    function v8PrepareRestore(id){if(!confirm('Khôi phục toàn bộ dữ liệu nghiệp vụ về bản này? Các thay đổi sau bản sao lưu sẽ bị thay thế. Hệ thống tạo bản sao lưu trước khi khôi phục.'))return;v8Pending={action:'v8_restore',params:{backupId:id,confirmation:'KHOI PHUC'},tab:'data'};const d=ensureV8Dialog();d.querySelector('#v8AuthNote').textContent='Xác nhận khôi phục toàn bộ hồ sơ, điểm danh, học phí, chấm công và sổ quỹ.';d.querySelector('#v8Auth').classList.remove('hidden');d.querySelector('#v8Password').focus();}
+    function v8MonthAction(locked){const d=ensureV8Dialog(),month=d.querySelector('#v8Month').value;if(!month)return;if(!confirm((locked?'Khóa':'Mở khóa')+' tháng '+formatMonthDisplay(month)+'?'))return;if(locked){void v8Mutation('v8_month_lock',{month,locked,confirmed:true},'lock');return;}v8Pending={action:'v8_month_lock',params:{month,locked,confirmed:true},tab:'lock'};d.querySelector('#v8AuthNote').textContent='Mở khóa sẽ cho phép thay đổi dữ liệu đã chốt.';d.querySelector('#v8Auth').classList.remove('hidden');d.querySelector('#v8Password').focus();}
+    function v8SubmitAuth(){const d=ensureV8Dialog(),password=d.querySelector('#v8Password').value;if(!v8Pending||!password)return;const {action,params,tab}=v8Pending;void v8Mutation(action,{...params,password},tab);}
+    async function v8RevokeSessions(){if(!allowed('admin')||rolePreview||busy||!confirm('Đăng xuất tài khoản này khỏi tất cả thiết bị khác? Thiết bị hiện tại vẫn sử dụng được.'))return;try{const r=await api('sessions_revoke_others');showToast('Đã thu hồi '+r.revoked+' phiên đăng nhập khác.');}catch(e){showToast(e.message,'error');}}
+    function nextCode(){let i=1;const codes=new Set([...appData.students.map(s=>normalizeVN(s.studentCode)),...(v8.reservedCodes||[]).map(normalizeVN)]);if(v8.enabled)for(const c of codes){const n=/^vvn-(\d+)$/.exec(c);if(n&&Number(n[1])<1e12)i=Math.max(i,Number(n[1])+1);}while(codes.has(normalizeVN('VVN-'+String(i).padStart(3,'0'))))i++;return 'VVN-'+String(i).padStart(3,'0');}
     async function createFirstAdmin(e){
       e.preventDefault();const btn=e.currentTarget.querySelector('button[type=submit]');btn.disabled=true;
       try{

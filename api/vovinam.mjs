@@ -1,7 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {getPool,transaction} from '../server/db.mjs';
+import * as V8 from '../server/stability.mjs';
 import {theoryAction} from '../server/theory.mjs';
-import {AppError,loginName,birthDatePassword,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach,replaceStudentDataset,resetStudentRecords,mergeStudentWorkbook,dateVN,studentStatusOn} from '../server/domain.mjs';
+import {AppError,loginName,birthDatePassword,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach,replaceStudentDataset,resetStudentRecords,mergeStudentWorkbook,dateVN,studentStatusOn,normalizeState} from '../server/domain.mjs';
 import {sha,token,hashPassword,verifyPassword,passwordOK,equalSecret,cookieValue,sessionCookie} from '../server/security.mjs';
 const fail=(status,msg)=>{throw new AppError(status,msg);};
 const json=(status,body,cookie)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff',...(cookie?{'Set-Cookie':cookie}:{})}});
@@ -20,7 +21,7 @@ async function snapshot(c,a){
   const accounts=a.role==='admin'?(await c.query('select id,login,display_name,role,student_id,clubs,active,parent_student_ids from vovinam.accounts where active=true or role=\'parent\' order by role,login')).rows:[];
   const st=state.data.students.find(s=>s.id===a.student_id);
   if(a.role==='student'&&!st)fail(403,'Hồ sơ môn sinh chưa được liên kết.');
-  return {session:publicAccount(a,st),revision:state.revision,data:a.must_change?null:scopedState(state.data,a,accounts)};
+  return {session:publicAccount(a,st),revision:state.revision,data:a.must_change?null:scopedState(state.data,a,accounts),...(V8.enabled(state)&&!a.must_change?{v8:await V8.stateMeta(c,state,a.role)}:{})};
 }
 async function createSession(c,account){
   const t=token();await c.query('insert into vovinam.sessions(token_hash,account_id,expires_at) values($1,$2,now()+interval \'8 hours\')',[sha(t),account.id]);return t;
@@ -190,13 +191,69 @@ export async function handle(req){
       });
       return json(200,result);
     }
+    // V8 operations use the same state-row lock as the existing mutations.
+    if(action==='attendance_patch'){
+      if(!['admin','coach'].includes(actor.role))fail(403,'Không có quyền điểm danh.');
+      return json(200,await transaction(async c=>{
+        const a=await lookup(req,c,true);if(a.must_change||!['admin','coach'].includes(a.role))fail(403,'Không có quyền điểm danh.');
+        const old=await findState(c,true);
+        if(!V8.enabled(old))fail(409,'Cần chạy SQL nâng cấp V8 trước.');
+        if(b.revision!==old.revision)fail(409,'Dữ liệu đã thay đổi trên thiết bị khác.');
+        const data=V8.applyAttendancePatch(old,a,b.edits);
+        const r=await V8.persistState(c,old,data,{light:true});
+        await audit(c,a,'attendance_patch:'+b.edits.length,r.rows[0].revision);
+        return {revision:r.rows[0].revision};
+      }));
+    }
+    if(action==='sessions_revoke_others'){
+      return json(200,await transaction(async c=>{
+        const a=await lookup(req,c,true);if(a.must_change)fail(403,'Hãy đổi mật khẩu.');
+        const r=await c.query('delete from vovinam.sessions where account_id=$1 and token_hash<>$2',[a.id,sha(cookieValue(req))]);
+        await audit(c,a,'sessions_revoked_others');return {revoked:count(r)};
+      }));
+    }
+    if(['v8_list','v8_checkpoint','v8_restore','v8_restore_file','v8_trash_restore','v8_month_lock'].includes(action)){
+      requireRole(actor,'admin');
+      const sensitive=['v8_restore','v8_restore_file'].includes(action)||action==='v8_month_lock'&&b.locked===false;
+      if(sensitive){await throttle('v8-sensitive:'+actor.id,8);if(!await verifyPassword(b.password,actor.password_hash))fail(403,'Mật khẩu Admin không đúng.');}
+      return json(200,await transaction(async c=>{
+        const a=await lookup(req,c,true);requireRole(a,'admin');
+        if(a.must_change||sensitive&&a.password_hash!==actor.password_hash)fail(403,'Hãy đăng nhập lại.');
+        const old=await findState(c,true);if(!V8.enabled(old))fail(409,'Chưa chạy SQL nâng cấp V8.');
+        if(action==='v8_list')return {backups:await V8.backupList(c),trash:await V8.trashList(c),revision:old.revision};
+        if(b.revision!==old.revision)fail(409,'Dữ liệu đã thay đổi. Tải lại trước khi tiếp tục.');
+        if(action==='v8_checkpoint'){
+          await V8.checkpoint(c,old,'Sao lưu thủ công');await audit(c,a,'checkpoint_created',old.revision);
+          return {backups:await V8.backupList(c),trash:await V8.trashList(c),revision:old.revision};
+        }
+        if(action==='v8_month_lock'){
+          if(typeof b.month!=='string'||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(b.month)||b.month>dateVN().slice(0,7)||typeof b.locked!=='boolean'||b.confirmed!==true)fail(400,'Tháng hoặc xác nhận khóa sổ không hợp lệ.');
+          const list=new Set(V8.locks(old));if(b.locked)list.add(b.month);else list.delete(b.month);
+          const r=await V8.persistState(c,old,old.data,{lockList:[...list].sort(),light:true});
+          await audit(c,a,(b.locked?'month_locked:':'month_unlocked:')+b.month,r.rows[0].revision);return snapshot(c,a);
+        }
+        let data;
+        if(['v8_restore','v8_restore_file'].includes(action)){
+          if(b.confirmation!=='KHOI PHUC')fail(400,'Nhập KHOI PHUC để xác nhận.');
+          data=action==='v8_restore'?await V8.backupData(c,b.backupId):normalizeState(b.data);
+        }else{
+          if(b.confirmed!==true)fail(400,'Cần xác nhận khôi phục hồ sơ.');
+          data=await V8.restoreStudent(c,old,b.studentId);
+        }
+        const r=await V8.persistState(c,old,data,{backup:action.startsWith('v8_restore')?'Trước khôi phục Sao lưu':'Trước khôi phục hồ sơ'});
+        const ids=new Set(data.students.map(s=>s.id)),removed=old.data.students.filter(s=>!ids.has(s.id)).map(s=>s.id);
+        if(removed.length){await c.query("update vovinam.accounts set active=false where role='student' and student_id=any($1::text[])",[removed]);await c.query("delete from vovinam.sessions where account_id in (select id from vovinam.accounts where role='student' and student_id=any($1::text[]))",[removed]);}
+        await reconcileParentLinks(c,data);
+        await audit(c,a,action,r.rows[0].revision);return snapshot(c,a);
+      }));
+    }
     if(action==='save'){
       const result=await transaction(async c=>{
         const a=await lookup(req,c,true);if(a.must_change||!['admin','coach'].includes(a.role))fail(403,'Không có quyền lưu dữ liệu.');
         const old=await findState(c,true);if(!old||b.revision!==old.revision)fail(409,'Dữ liệu đã thay đổi trên thiết bị khác. Tải lại trước khi lưu.');
         const data=a.role==='admin'?applyAdmin(old.data,b.data):mergeCoach(old.data,a,b.data);
         if(Buffer.byteLength(JSON.stringify(data))>2_700_000)fail(413,'Kho dữ liệu đã vượt giới hạn phiên bản này. Cần nâng cấp lưu theo bảng phân trang.');
-        const result=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
+        const result=await V8.persistState(c,old,data);
         if(count(result)!==1)fail(409,'Dữ liệu đã thay đổi.');
         if(a.role==='admin')await reconcileParentLinks(c,data);
         await audit(c,a,a.role==='coach'?'attendance_saved':'data_saved',result.rows[0].revision);
@@ -214,12 +271,13 @@ export async function handle(req){
         const {data,summary}=mergeStudentWorkbook(old.data,b.profiles,b.fees,randomUUID);
         if(b.existingOnly===true&&summary.newStudents)fail(400,'File có '+summary.newStudents+' mã số chưa tồn tại. Kiểm tra mã đã cấp hoặc chọn chế độ Thêm mới và cập nhật theo mã số.');
         if(Buffer.byteLength(JSON.stringify(data))>2_700_000)fail(413,'Dữ liệu vượt giới hạn phiên bản này. Chưa cập nhật.');
+        await V8.checkWrite(c,old,data);
         if(preview)return {revision:old.revision,summary};
         if(b.confirmed!==true||b.backupConfirmed!==true||b.backupRevision!==old.revision)fail(400,'Cần sao lưu và xác nhận bản xem trước.');
         if(summary.changedPaid&&b.confirmPaidChanges!==true)fail(400,'Cần xác nhận rõ thay đổi các khoản đã thu.');
         const changes=summary.newStudents+summary.updatedStudents+summary.newFees+summary.updatedFees;
         if(!changes)return {...await snapshot(c,a),importSummary:summary};
-        const r=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
+        const r=await V8.persistState(c,old,data, {backup:'Trước cập nhật Excel'});
         if(count(r)!==1)fail(409,'Dữ liệu đã thay đổi.');
         await reconcileParentLinks(c,data);
         await audit(c,a,'students_upsert:'+summary.newStudents+':'+summary.updatedStudents+':'+summary.newFees+':'+summary.updatedFees,r.rows[0].revision);
@@ -239,7 +297,7 @@ export async function handle(req){
         if(b.confirmation!==st.studentCode)fail(400,'Gõ chính xác mã môn sinh cần reset.');
         const {data,summary}=resetStudentRecords(old.data,b.studentId,b.scope,b.kinds);
         if(!summary.attendanceCells&&!summary.tuitionMonths)return {...await snapshot(c,a),resetSummary:summary};
-        const r=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
+        const r=await V8.persistState(c,old,data, {backup:'Trước reset cá nhân'});
         if(count(r)!==1)fail(409,'Dữ liệu đã thay đổi.');
         await audit(c,a,'student_reset_one:'+st.id+':'+b.scope+':'+summary.attendanceCells+':'+summary.tuitionMonths,r.rows[0].revision);
         return {...await snapshot(c,a),resetSummary:summary};
@@ -258,13 +316,13 @@ export async function handle(req){
         if(a.must_change||a.password_hash!==actor.password_hash)fail(403,'Hãy đăng nhập lại trước khi reset.');
         const old=await findState(c,true);
         if(!old||b.revision!==old.revision)fail(409,'Dữ liệu đã thay đổi. Hãy tải lại, kiểm tra file và sao lưu lại trước khi reset.');
-        const data=replaceStudentDataset(old.data,b.mode,b.students,b.fees,randomUUID);
+        const data=V8.preserveResetIds(old,replaceStudentDataset(old.data,b.mode,b.students,b.fees,randomUUID));
         if(Buffer.byteLength(JSON.stringify(data))>2_700_000)fail(413,'Dữ liệu mới vượt giới hạn phiên bản này. Chưa reset dữ liệu.');
         // Keep account rows for audit references; revoke old family logins.
         // Old student IDs are never reused. Parents need new verified links.
         await c.query("update vovinam.accounts set active=false,parent_student_ids='[]'::jsonb where role in ('student','parent')");
         await c.query("delete from vovinam.sessions where account_id in (select id from vovinam.accounts where role in ('student','parent'))");
-        const result=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
+        const result=await V8.persistState(c,old,data, {backup:'Trước reset toàn bộ'});
         if(count(result)!==1)fail(409,'Dữ liệu đã thay đổi.');
         const fees=Object.values(data.tuition).flatMap(Object.values);
         const paid=fees.filter(f=>f.paid);
@@ -294,21 +352,22 @@ export async function handle(req){
         for(const rows of Object.values(old.data.tuition||{}))
           for(const id of Object.keys(rows||{}))
             if(targets.has(id))protectedRecords.add(id);
-        if(protectedRecords.size)fail(409,'Còn dữ liệu điểm danh hoặc học phí ở một hoặc nhiều tháng. Chưa xóa hồ sơ nào. Nếu chắc chắn cần xóa, hãy sao lưu và Reset cá nhân > Toàn bộ thời gian, chọn Điểm danh và Học phí.');
+        if(!V8.enabled(old)&&protectedRecords.size)fail(409,'Còn dữ liệu điểm danh hoặc học phí ở một hoặc nhiều tháng. Chưa xóa hồ sơ nào. Nếu chắc chắn cần xóa, hãy sao lưu và Reset cá nhân > Toàn bộ thời gian, chọn Điểm danh và Học phí.');
         const today=dateVN();
         // Preserve the existing ability to delete a new/unused profile. Once a
         // profile has status history, require effective retirement and no
         // scheduled future transition, but allow deletion of that history.
-        if(selected.some(s=>s.statusHistory?.length&&(studentStatusOn(s,today)!=='Nghỉ học'||s.statusHistory.some(e=>e.date>today))))
+        if(!V8.enabled(old)&&selected.some(s=>s.statusHistory?.length&&(studentStatusOn(s,today)!=='Nghỉ học'||s.statusHistory.some(e=>e.date>today))))
           fail(409,'Có môn sinh có lịch sử trạng thái nhưng chưa Nghỉ học có hiệu lực hoặc còn lịch thay đổi trong tương lai. Chưa xóa hồ sơ nào. Hãy cập nhật trạng thái Nghỉ học trước.');
         const data=structuredClone(old.data);
         data.students=data.students.filter(s=>!targets.has(s.id));
         // Remove only empty attendance placeholders; retain audit-referenced accounts.
         for(const rows of Object.values(data.attendance||{}))for(const id of ids)delete rows[id];
+        if(V8.enabled(old)){if(b.confirmed!==true)fail(400,'Cần xác nhận chuyển hồ sơ và dữ liệu vào thùng rác.');for(const rows of Object.values(data.tuition||{}))for(const id of ids)delete rows[id];}
         await reconcileParentLinks(c,data);
         await c.query("update vovinam.accounts set active=false where role='student' and student_id=any($1::text[])",[ids]);
         await c.query("delete from vovinam.sessions where account_id in (select id from vovinam.accounts where role='student' and student_id=any($1::text[]))",[ids]);
-        const result=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
+        const result=await V8.persistState(c,old,data, {backup:'Trước chuyển vào thùng rác'});
         if(count(result)!==1)fail(409,'Dữ liệu đã thay đổi.');
         await c.query("insert into vovinam.audit_log(actor_id,event,revision) select $1,'student_deleted:'||target_id,$3 from unnest($2::text[]) as t(target_id)",[a.id,ids,result.rows[0].revision]);
         return {...await snapshot(c,a),deletedCount:ids.length};

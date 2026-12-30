@@ -54,7 +54,12 @@ function normalizeStatusHistory(value){
 }
 function checkInactiveAttendance(before,after,st,month){
   for(const day of new Set([...Object.keys(before||{}),...Object.keys(after||{})])){
-    if((before?.[day]||'')!==(after?.[day]||'')&&studentStatusOn(st,day)!=='Đang học')
+    if((before?.[day]||'')===(after?.[day]||''))continue;
+    // Existing contradictory records remain available for reconciliation/reset.
+    // Never create or change a nonempty mark before the enrollment date.
+    if(st.enrollmentDate&&day<st.enrollmentDate&&after?.[day])
+      throw new AppError(403,'Không được điểm danh trước ngày vào học.');
+    if(studentStatusOn(st,day)!=='Đang học')
       throw new AppError(403,'Không được thay đổi điểm danh trong ngày môn sinh nghỉ.');
   }
 }
@@ -239,7 +244,10 @@ export function applyAdmin(old,raw){
   const ids=new Set(data.students.map(s=>s.id));if(old.students.some(s=>!ids.has(s.id)))fail('Không được xóa hồ sơ. Hãy chuyển trạng thái Nghỉ học.');
   const today=dateVN(), prior=new Map(old.students.map(s=>[s.id,s])),provided=new Map(raw.students.map(s=>[s.id,s]));
   for(const st of data.students){
-    const was=prior.get(st.id);if(!was)continue;
+    const was=prior.get(st.id);if(!was){
+      for(const m of Object.keys(data.attendance))checkInactiveAttendance({},data.attendance[m]?.[st.id],st,m);
+      continue;
+    }
     if(was.status!==st.status)fail('Hãy cập nhật trạng thái theo ngày trong mục Tạm nghỉ / Học lại.');
     const next=new Map(st.statusHistory.map(e=>[e.date,e]));
     for(const e of was.statusHistory||[]){

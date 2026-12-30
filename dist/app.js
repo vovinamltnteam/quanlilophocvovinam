@@ -200,7 +200,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     function showSession(result){acceptSnapshot(result);renderLogos();if(currentSession.mustChange)lockPasswordScreen();else enterApp();}
     function clearLocalSession(){
-      clearStudentResetDialog();
+      clearStudentResetDialog();clearStudentUpdateDialog();
       resetAttendanceQueue();setBulkDays('student',[]);attendanceStatsMonth='';document.getElementById('priorEnrollmentPayments')?.remove?.();
       document.getElementById('leaveDialog')?.close();
       const dateDialog=document.getElementById('tuitionDateDialog');if(dateDialog?.open)dateDialog.close();tuitionDateEdit=null;
@@ -1102,6 +1102,7 @@ const THEME_KEY='vvn_theme_v6';
 
     function renderStudents() {
       populateStudentClubFilter();
+      refreshStudentResetPicker();
       const q = normalizeVN(document.getElementById('searchStudentInput')?.value || '');
       const beltFilter = document.getElementById('stuBeltFilter')?.value || 'all';
       const clbFilter = document.getElementById('stuClbFilter')?.value || 'all';
@@ -1156,6 +1157,7 @@ const THEME_KEY='vvn_theme_v6';
               <button type="button" onclick="deleteStudent('${s.id}')" title="Tạm nghỉ / Học lại / Nghỉ học" class="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/30 text-rose-600 transition">
                 <i data-lucide="user-minus" class="w-3.5 h-3.5"></i>
               </button>
+              ${allowed('admin') ? `<button type="button" onclick="openStudentUpdateDialog('individual','${s.id}')" title="Reset cá nhân" aria-label="Reset cá nhân" class="p-2 rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i></button>` : ''}
               ${allowed('admin') ? `<button type="button" onclick="permanentlyDeleteStudent('${s.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 dark:hover:bg-red-900/70 text-red-700 dark:text-red-300 transition">
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
               </button>` : ''}
@@ -1165,7 +1167,7 @@ const THEME_KEY='vvn_theme_v6';
       }).join('') || `<tr><td colspan="${allowed('admin')?8:7}" class="p-8 text-center text-slate-500">Không tìm thấy môn sinh nào phù hợp.</td></tr>`;
 
       document.getElementById('studentCount').textContent= list.length+' / '+appData.students.length+' môn sinh';
-      document.getElementById('studentsGridWrap').innerHTML=list.map(st=>`<article data-student-selection-row="${esc(st.id)}" class="bg-white dark:bg-slate-800 p-5 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3"><div class="flex items-center gap-3">${studentSelectionCheckbox(st)}<span class="avatar">${esc(st.name.slice(0,1))}</span><div><strong>${esc(st.name)}</strong><p class="text-xs text-slate-500">${esc(st.studentCode)} · ${esc(st.belt)}</p></div></div><p class="text-sm">${esc(st.clb)} • ${formatVND(st.baseFee)}</p>${enrollmentDateMarkup(st)}<div class="flex justify-between items-center"><span class="text-sm text-slate-500">${esc(statusOn(st))}${statusNote(st)}</span><div class="flex items-center gap-2"><button class="px-3 py-2 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold" onclick="openStudentModal('${st.id}')">Chỉnh sửa</button><button type="button" class="p-2 rounded-lg bg-rose-50 text-rose-600" onclick="deleteStudent('${st.id}')" title="Tạm nghỉ / Học lại"><i data-lucide="user-minus" class="w-4 h-4"></i></button>${allowed('admin')?`<button type="button" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 text-red-700 dark:text-red-300" onclick="permanentlyDeleteStudent('${st.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`:''}</div></div></article>`).join('');
+      document.getElementById('studentsGridWrap').innerHTML=list.map(st=>`<article data-student-selection-row="${esc(st.id)}" class="bg-white dark:bg-slate-800 p-5 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3"><div class="flex items-center gap-3">${studentSelectionCheckbox(st)}<span class="avatar">${esc(st.name.slice(0,1))}</span><div><strong>${esc(st.name)}</strong><p class="text-xs text-slate-500">${esc(st.studentCode)} · ${esc(st.belt)}</p></div></div><p class="text-sm">${esc(st.clb)} • ${formatVND(st.baseFee)}</p>${enrollmentDateMarkup(st)}<div class="flex justify-between items-center"><span class="text-sm text-slate-500">${esc(statusOn(st))}${statusNote(st)}</span><div class="flex items-center gap-2"><button class="px-3 py-2 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold" onclick="openStudentModal('${st.id}')">Chỉnh sửa</button><button type="button" class="p-2 rounded-lg bg-rose-50 text-rose-600" onclick="deleteStudent('${st.id}')" title="Tạm nghỉ / Học lại"><i data-lucide="user-minus" class="w-4 h-4"></i></button>${allowed('admin')?`<button type="button" class="p-2 rounded-lg bg-amber-100 text-amber-800" onclick="openStudentUpdateDialog('individual','${st.id}')" title="Reset cá nhân" aria-label="Reset cá nhân"><i data-lucide="rotate-ccw" class="w-4 h-4"></i></button>`:''}${allowed('admin')?`<button type="button" class="p-2 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/40 text-red-700 dark:text-red-300" onclick="permanentlyDeleteStudent('${st.id}')" title="Xóa môn sinh" aria-label="Xóa môn sinh"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`:''}</div></div></article>`).join('');
       setStudentViewMode(studentViewMode);
       updateStudentSelectionUI();
       if (window.lucide) lucide.createIcons();
@@ -1173,7 +1175,7 @@ const THEME_KEY='vvn_theme_v6';
 
     // Read ordinary .xlsx files in the browser, without external CDN scripts.
     // Limit ZIP records and decompressed XML, and never evaluate cell formulas.
-    async function readStudentXlsx(file,requiredSheet='') {
+    async function readStudentXlsx(file,requiredSheet='',optionalSheet=false) {
       const bytes=new Uint8Array(await file.arrayBuffer()), view=new DataView(bytes.buffer);
       const u16=p=>view.getUint16(p,true),u32=p=>view.getUint32(p,true);
       const decoder=new TextDecoder('utf-8',{fatal:true});
@@ -1216,7 +1218,7 @@ const THEME_KEY='vvn_theme_v6';
       const all=(root,tag)=>Array.from(root.getElementsByTagNameNS('*',tag));
       const wb=await xml('xl/workbook.xml'),rels=await xml('xl/_rels/workbook.xml.rels');
       const sheets=all(wb,'sheet'),chosen=requiredSheet?sheets.find(s=>normalizeVN(s.getAttribute('name'))===normalizeVN(requiredSheet)):(sheets.find(s=>normalizeVN(s.getAttribute('name'))==='mon sinh')||sheets[0]);
-      if(!chosen){if(requiredSheet)throw Error('Thiếu sheet '+requiredSheet+'. Hãy dùng đúng file mẫu tổng hợp.');invalid();}
+      if(!chosen){if(requiredSheet&&optionalSheet)return null;if(requiredSheet)throw Error('Thiếu sheet '+requiredSheet+'. Hãy dùng đúng file mẫu tổng hợp.');invalid();}
       const relId=chosen.getAttribute('r:id')||chosen.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
       const rel=all(rels,'Relationship').find(r=>r.getAttribute('Id')===relId&&r.getAttribute('Type')?.endsWith('/worksheet')&&r.getAttribute('TargetMode')!=='External');
       if(!rel)invalid();
@@ -1615,7 +1617,7 @@ const THEME_KEY='vvn_theme_v6';
       const exportLabels={exportStudentsCSV:'Xuất Excel',exportAttendanceCSV:'Xuất điểm danh Excel',exportTuitionCSV:'Xuất Excel học phí',exportLedgerCSV:'Xuất Excel sổ quỹ',exportAuditCSV:'Xuất nhật ký Excel'};
       for(const [fn,label] of Object.entries(exportLabels))setLabel(document.querySelector('button[onclick="'+fn+'()"]'),label);
       const upload=document.querySelector('input[onchange="importStudentsCSV(event)"]');
-      if(upload){upload.accept='.xlsx,.csv';setLabel(upload.parentElement,'Nhập Excel / CSV');}
+      if(upload){upload.accept='.xlsx,.csv';setLabel(upload.parentElement,'Thêm mới Excel / CSV');}
       const addField=(after,id,label,type,placeholder)=>{
         if(document.getElementById(id))return;
         const original=document.getElementById(after);if(!original)return;
@@ -1737,14 +1739,51 @@ const THEME_KEY='vvn_theme_v6';
     function configureStudentResetUI(){
       const tab=resetEl('tab-students');if(!tab||resetEl('studentResetCard'))return;
       const card=document.createElement('section');card.id='studentResetCard';
-      card.className='bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-700 shadow-sm space-y-3';
-      card.innerHTML=`<div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-extrabold text-vvnBlue dark:text-vvnYellow flex items-center gap-2"><i data-lucide="database" class="w-5 h-5"></i> Nhập lại toàn bộ dữ liệu môn sinh</h3><p class="text-xs text-slate-500 mt-1">File Excel 2 sheet: Môn sinh và Học phí. Chỉ Admin được reset.</p></div><div class="flex flex-wrap gap-2"><button type="button" onclick="downloadStudentResetTemplate()" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-white text-xs font-bold">Tải mẫu tổng hợp</button><button type="button" onclick="openStudentResetDialog('replace')" class="px-3 py-2 rounded-xl bg-vvnBlue text-vvnYellow text-xs font-extrabold">Reset + nhập Excel</button><button type="button" onclick="openStudentResetDialog('empty')" class="px-3 py-2 rounded-xl text-xs font-bold bg-rose-100 text-rose-700">Reset trống</button></div></div>`;
+      card.className='space-y-3';
+      card.innerHTML=`<section id="studentExcelManagement" class="bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-700 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div class="flex-1 min-w-[240px]"><h3 class="font-extrabold text-vvnBlue dark:text-vvnYellow flex items-center gap-2"><i data-lucide="file-spreadsheet" class="w-5 h-5"></i> Nhập và cập nhật danh sách môn sinh</h3><p class="text-sm text-slate-500 mt-1">Thêm mới hoặc bổ sung thông tin theo mã số đã cấp. Ô trống giữ nguyên, không cần reset.</p></div>
+          <div class="flex flex-wrap gap-2"><button type="button" onclick="downloadStudentResetTemplate()" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-white text-xs font-bold">Tải mẫu tổng hợp</button><button type="button" onclick="exportStudentsCSV()" class="px-3 py-2 rounded-xl bg-blue-50 text-blue-800 dark:bg-slate-700 dark:text-white text-xs font-bold">Tải danh sách hiện tại</button><button type="button" onclick="openStudentUpdateDialog('import')" class="px-4 py-2 rounded-xl bg-vvnBlue text-vvnYellow text-xs font-extrabold">Nhập / cập nhật Excel</button></div>
+        </div>
+      </section>
+      <section id="studentResetManagement" class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div id="studentIndividualResetPanel" class="bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 border border-amber-200 dark:border-amber-800 shadow-sm flex flex-col gap-3">
+          <div><h3 class="font-extrabold text-vvnBlue dark:text-vvnYellow flex items-center gap-2"><i data-lucide="user-round" class="w-5 h-5 text-amber-600"></i> Reset dữ liệu từng cá nhân</h3><p class="text-sm text-slate-500 mt-1">Xóa điểm danh, học phí theo tháng hoặc toàn thời gian của một môn sinh. Giữ mã số, hồ sơ và tài khoản.</p></div>
+          <div class="flex flex-col sm:flex-row gap-2"><input id="studentIndividualResetSearch" aria-label="Tìm môn sinh cần reset" placeholder="Tìm tên, mã số, CLB…" oninput="refreshStudentResetPicker()" class="w-full sm:w-2/5 min-w-0 px-3 py-2 text-sm rounded-xl border border-slate-200 dark:bg-slate-900 dark:border-slate-600"/><select id="studentIndividualResetSelect" aria-label="Chọn môn sinh cần reset" onchange="refreshStudentResetPickerButton()" class="w-full sm:flex-1 min-w-0 px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white dark:bg-slate-900 dark:border-slate-600"><option value="">Chọn môn sinh</option></select></div>
+          <div class="mt-auto flex flex-wrap items-center justify-between gap-2"><span id="studentIndividualResetCount" class="text-xs text-slate-500" aria-live="polite"></span><button type="button" id="studentIndividualResetButton" onclick="resetIndividualFromPicker()" disabled class="px-4 py-2 rounded-xl bg-amber-100 text-amber-900 dark:bg-amber-900 dark:text-amber-100 text-xs font-extrabold disabled:opacity-50">Reset cá nhân</button></div>
+        </div>
+        <div id="studentFullResetPanel" class="bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 border border-rose-200 dark:border-rose-800 shadow-sm flex flex-col gap-3">
+          <div><h3 class="font-extrabold text-vvnBlue dark:text-vvnYellow flex items-center gap-2"><i data-lucide="database" class="w-5 h-5 text-rose-600"></i> Reset toàn bộ dữ liệu môn sinh</h3><p class="text-sm text-slate-500 mt-1">Xóa toàn bộ hồ sơ, điểm danh, học phí và khóa tài khoản môn sinh/phụ huynh cũ. Cần sao lưu trước khi thực hiện.</p></div>
+          <div class="mt-auto flex flex-wrap gap-2 justify-end"><button type="button" onclick="openStudentResetDialog('replace')" class="px-4 py-2 rounded-xl bg-vvnBlue text-vvnYellow text-xs font-extrabold">Reset + nhập Excel</button><button type="button" onclick="openStudentResetDialog('empty')" class="px-4 py-2 rounded-xl bg-rose-100 text-rose-700 dark:bg-rose-900 dark:text-rose-100 text-xs font-extrabold">Reset trống</button></div>
+        </div>
+      </section>`;
       tab.firstElementChild.after(card);
       const d=document.createElement('dialog');d.id='studentResetDialog';d.className='rounded-2xl p-0 w-[min(96vw,720px)] max-w-full max-h-[90vh] overflow-auto bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 shadow-2xl border border-slate-200 dark:border-slate-700';
       d.innerHTML=`<div class="p-5 space-y-4"><div class="flex items-start justify-between gap-3"><div><h2 class="text-xl font-extrabold text-vvnBlue dark:text-vvnYellow" id="studentResetTitle"></h2><p id="studentResetExisting" class="mt-1 text-sm text-slate-500"></p></div><button type="button" id="studentResetClose" class="rounded-lg bg-slate-100 text-slate-700 px-3 py-2 font-bold" onclick="clearStudentResetDialog()" aria-label="Đóng">✕</button></div><div class="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 p-3 text-sm"><b>Cảnh báo: không thể hoàn tác trực tiếp.</b> Xóa hồ sơ, điểm danh, lịch sử học phí và trạng thái của tất cả môn sinh; khóa tài khoản môn sinh/phụ huynh cũ. Giữ Admin, HLV, chấm công HLV, thu chi khác, tài liệu, logo và ngân hàng.</div><fieldset id="studentResetFields" class="space-y-3"><div id="studentResetFileSection" class="space-y-2"><label for="studentResetFile" class="block text-sm font-bold">1. Chọn file Excel tổng hợp</label><input type="file" id="studentResetFile" accept=".xlsx" class="block max-w-full text-sm" onchange="previewStudentResetFile(event)"/><p class="text-xs text-slate-500">Mã môn sinh phải khớp giữa 2 sheet. Mỗi mã/tháng chỉ có 1 dòng. Không nhập công thức. Nếu không có lịch sử học phí, giữ nguyên tiêu đề sheet Học phí.</p></div><div id="studentResetPreview" class="rounded-xl bg-slate-50 dark:bg-slate-900 p-3 text-sm" aria-live="polite"></div><div id="studentResetError" class="text-sm text-rose-700 dark:text-rose-300 whitespace-pre-line max-h-48 overflow-auto" role="alert"></div><div class="border-t border-slate-200 dark:border-slate-700 pt-3 space-y-2"><button type="button" id="studentResetBackup" onclick="backupStudentReset()" class="px-3 py-2 rounded-xl bg-amber-100 text-amber-900 font-bold text-sm disabled:opacity-50">Tải sao lưu JSON trước khi reset</button><p id="studentResetBackupStatus" class="text-xs text-slate-500" aria-live="polite"></p><label class="flex items-start gap-2 text-sm"><input id="studentResetAck" type="checkbox" class="mt-1" onchange="updateStudentResetControls()"/> Tôi đã kiểm tra file sao lưu tải về và hiểu tài khoản cũ phải cấp lại. JSON không chứa mật khẩu; không thể khôi phục toàn bộ tài khoản từ file này.</label></div><label class="block text-sm font-bold" for="studentResetConfirm">Gõ đúng RESET MON SINH</label><input id="studentResetConfirm" type="text" autocomplete="off" oninput="updateStudentResetControls()" placeholder="RESET MON SINH" class="w-full rounded-xl px-3 py-2 border bg-white dark:bg-slate-900"/><label class="block text-sm font-bold" for="studentResetPassword">Mật khẩu Admin hiện tại</label><input id="studentResetPassword" type="password" autocomplete="current-password" maxlength="128" oninput="updateStudentResetControls()" class="w-full rounded-xl px-3 py-2 border bg-white dark:bg-slate-900"/><div class="flex justify-end gap-2"><button type="button" onclick="clearStudentResetDialog()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">Hủy</button><button type="button" id="studentResetSubmit" onclick="commitStudentReset()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-50" disabled>Xác nhận reset</button></div></fieldset></div>`;
       document.body.append(d);
       d.addEventListener('cancel',e=>{e.preventDefault();if(!studentResetDraft?.working)clearStudentResetDialog();});
     }
+    function refreshStudentResetPickerButton(){
+      const el=document.getElementById('studentIndividualResetSelect'),button=document.getElementById('studentIndividualResetButton');
+      if(el&&button)button.disabled=!allowed('admin')||!el.value;
+    }
+    function refreshStudentResetPicker(){
+      const input=document.getElementById('studentIndividualResetSearch'),el=document.getElementById('studentIndividualResetSelect'),count=document.getElementById('studentIndividualResetCount');
+      if(!input||!el||!count)return;
+      const selected=el.value,q=normalizeVN(input.value).trim();
+      const matches=allowed('admin')?appData.students.filter(st=>!q||normalizeVN([st.studentCode,st.name,st.clb].join(' ')).includes(q)):[];
+      el.replaceChildren(new Option(matches.length?'Chọn môn sinh':'Không tìm thấy môn sinh',''),...matches.map(st=>new Option(st.studentCode+' · '+st.name+' · '+st.clb,st.id)));
+      el.value=matches.some(st=>st.id===selected)?selected:'';
+      count.textContent=matches.length+' môn sinh phù hợp';
+      refreshStudentResetPickerButton();
+    }
+    function resetIndividualFromPicker(){
+      if(!guard('admin'))return;
+      const id=document.getElementById('studentIndividualResetSelect')?.value;
+      if(!id)return showToast('Chọn môn sinh cần reset.','warning');
+      openStudentUpdateDialog('individual',id);
+    }
+
     function updateStudentResetControls(){
       const d=studentResetDraft;if(!d)return;
       const ok=d.valid&&d.owner===currentSession?.id&&d.revision===revision;
@@ -1827,6 +1866,206 @@ const THEME_KEY='vvn_theme_v6';
       }finally{
         setBusy(false);if(studentResetDraft===d){resetEl('studentResetPassword').value='';d.working=false;updateStudentResetControls();}
       }
+    }
+
+
+    // Sparse workbook: blank cells do not overwrite existing records. The server
+    // resolves codes and monthly fees from the current locked state.
+    function readUpdateRows(rows,headers,sheet,parse){
+      if(rows.length>10001||!rows.length||rows[0].rowNo!==1)throw Error(sheet+': cần tiêu đề dòng 1 và tối đa 10.000 dòng.');
+      const names=Array.from(rows[0].cells,studentImportKey),keys=headers.map(studentImportKey);
+      const required=sheet==='Học phí'?keys.slice(0,2):keys.slice(0,1);
+      const ignored=new Set(['stt',studentImportKey('Lịch thay đổi sắp tới')]);
+      const recognized=new Set([...keys,...ignored]);
+      if(required.some(k=>!names.includes(k)))throw Error(sheet+': thiếu cột '+(sheet==='Học phí'?'Mã số hoặc Tháng học':'Mã số')+'.');
+      const nonblank=names.filter(Boolean);
+      if(new Set(nonblank).size!==nonblank.length)throw Error(sheet+': trùng tiêu đề cột.');
+      if(nonblank.some(k=>!recognized.has(k)))throw Error(sheet+': có tiêu đề không nhận diện được. Dùng đúng tên cột trong file mẫu.');
+      const indexes=keys.map(k=>names.indexOf(k)),result=[],errors=[];
+      for(const row of rows.slice(1)){
+        if(!row.cells.some(v=>v!==null&&v!==undefined&&v!==''))continue;
+        try{
+          if(row.cells.some(v=>v&&typeof v==='object'))throw Error('Không sử dụng công thức hoặc ô lỗi Excel.');
+          if(row.cells.some((v,i)=>!importCellBlank(v)&&!names[i]))throw Error('Có dữ liệu ở cột không có tiêu đề.');
+          result.push(parse(indexes.map(i=>i<0?'':row.cells[i]??'')));
+        }catch(e){errors.push(sheet+' · dòng '+row.rowNo+': '+e.message);}
+      }
+      return {result,errors};
+    }
+    const importCellBlank=v=>v==null||String(v).trim()==='';
+    function updateCellMoney(v){
+      let s=String(v).trim();if(/^\d{1,3}([., ]\d{3})+$/.test(s))s=s.replace(/[., ]/g,'');
+      if(!/^\d+$/.test(s)||!Number.isSafeInteger(+s)||+s>1e9)throw Error('Số tiền phải là số nguyên không âm.');
+      return +s;
+    }
+    function updateCellCode(v){const s=String(v??'').trim();if(!/^[A-Za-z0-9@._+-]{1,80}$/.test(s))throw Error('Mã số thiếu hoặc không hợp lệ.');return s;}
+    function prepareUpdateWorkbook(a,b){
+      const profiles=a?readUpdateRows(a.rows,STUDENT_HEADERS,'Môn sinh',v=>{
+        const studentCode=updateCellCode(v[0]),fields={};
+        const textFields={1:'name',3:'cccd',4:'address',5:'phone',6:'personalPhone',7:'clb',8:'belt',9:'examBatch',14:'gender',15:'zaloPhone'};
+        for(const [i,key] of Object.entries(textFields))if(!importCellBlank(v[i]))fields[key]=String(v[i]).trim();
+        if(!importCellBlank(v[2])){const birth=studentImportDate(v[2],true,a.date1904);fields[birth.length===4?'birthYear':'dob']=birth;}
+        if(!importCellBlank(v[10]))fields.beltDate=studentImportDate(v[10],false,a.date1904);
+        if(!importCellBlank(v[16]))fields.enrollmentDate=studentImportDate(v[16],false,a.date1904);
+        if(!importCellBlank(v[11])){const raw=normalizeVN(v[11]);const status=['Đang học','Nghỉ học','Tạm nghỉ'].find(s=>normalizeVN(s)===raw);if(!status)throw Error('Trạng thái không hợp lệ.');fields.status=status;}
+        if(!importCellBlank(v[12]))fields.baseFee=updateCellMoney(v[12]);
+        if(!importCellBlank(v[13]))fields.discount=updateCellMoney(v[13]);
+        return {studentCode,fields};
+      }):{result:[],errors:[]};
+      const fees=b?readUpdateRows(b.rows,RESET_FEE_HEADERS,'Học phí',v=>{
+        const f={studentCode:updateCellCode(v[0]),month:resetImportMonth(v[1],b.date1904)};
+        for(const [i,key] of [[2,'baseFee'],[3,'discount'],[4,'received']])if(!importCellBlank(v[i]))f[key]=updateCellMoney(v[i]);
+        if(!importCellBlank(v[5]))f.paidAt=studentImportDate(v[5],false,b.date1904);
+        if(!importCellBlank(v[6])){const state=normalizeVN(v[6]);if(['da thu','da dong'].includes(state))f.paid=true;else if(['chua thu','chua dong'].includes(state))f.paid=false;else throw Error('Trạng thái phải là Đã thu hoặc Chưa thu.');}
+        return f;
+      }):{result:[],errors:[]};
+      const errors=[...profiles.errors,...fees.errors];
+      if(!profiles.result.length&&!fees.result.length&&!errors.length)errors.push('File chưa có dữ liệu cần cập nhật.');
+      return {profiles:profiles.result,fees:fees.result,errors};
+    }
+    async function readStudentUpdateWorkbook(file){
+      if(!/\.xlsx$/i.test(file.name)||file.size>25*1024*1024)throw Error('Chọn file .xlsx tối đa 25 MB.');
+      const a=await readStudentXlsx(file,'Môn sinh',true),b=await readStudentXlsx(file,'Học phí',true);
+      if(!a&&!b)throw Error('Đặt tên sheet Môn sinh hoặc Học phí theo file mẫu.');
+      return prepareUpdateWorkbook(a,b);
+    }
+
+    let studentUpdateDraft=null;
+    const updEl=id=>document.getElementById(id);
+    function clearStudentUpdateDialog(){
+      studentUpdateDraft=null;
+      const dialog=updEl('studentUpdateDialog');if(dialog?.open)dialog.close();
+      for(const id of ['studentUpdatePassword','studentUpdateCode','studentUpdateFile']){const el=updEl(id);if(el)el.value='';}
+    }
+    function configureStudentUpdateUI(){
+      if(updEl('studentUpdateDialog'))return;
+      const d=document.createElement('dialog');d.id='studentUpdateDialog';d.className='rounded-2xl p-0 max-w-full max-h-[90vh] overflow-auto bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 shadow-2xl border border-slate-200 dark:border-slate-700';
+      d.style.width='min(96vw,760px)';
+      d.innerHTML=`<div class="p-5 space-y-4"><div class="flex items-start justify-between gap-3"><div><h2 id="studentUpdateTitle" class="text-xl font-extrabold text-vvnBlue dark:text-vvnYellow"></h2><p id="studentUpdateSubtitle" class="mt-1 text-sm text-slate-500"></p></div><button type="button" id="studentUpdateClose" onclick="clearStudentUpdateDialog()" class="px-3 py-2 rounded-lg bg-slate-100 text-slate-700 font-bold" aria-label="Đóng">✕</button></div>
+      <fieldset id="studentUpdateFields" class="space-y-4">
+      <div id="studentUpdateImportSection" class="space-y-2"><label for="studentUpdateImportMode" class="block font-bold text-sm">Chế độ nhập</label><select id="studentUpdateImportMode" onchange="changeStudentUpdateImportMode()" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-900"><option value="existing">Chỉ cập nhật mã số đã có</option><option value="merge">Thêm mới và cập nhật theo mã số</option></select><label for="studentUpdateFile" class="block font-bold text-sm">Chọn file Excel (.xlsx)</label><input id="studentUpdateFile" type="file" accept=".xlsx" onchange="previewStudentUpdateFile(event)" class="block max-w-full text-sm"/><p class="text-xs text-slate-500">Mã cũ: cập nhật ô có dữ liệu. Mã mới: thêm hồ sơ (cần họ tên). Ô trống giữ nguyên. Học phí khớp mã số + tháng. Có thể dùng 1 sheet Môn sinh hoặc Học phí; chỉ cần Mã số và các cột cần sửa (Học phí cần thêm Tháng học).</p></div>
+      <div id="studentUpdateResetSection" class="space-y-3"><div class="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 p-3 text-sm"><b>Chỉ reset môn sinh đang chọn.</b> Hồ sơ, mã số, tài khoản và lịch sử trạng thái vẫn giữ nguyên. Dữ liệu đã xóa không thể hoàn tác trực tiếp.</div>
+      <label class="block text-sm font-bold" for="studentUpdateScope">Phạm vi thời gian</label><select id="studentUpdateScope" onchange="renderIndividualResetSummary()" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-900"></select>
+      <div class="flex flex-wrap gap-5"><label class="flex items-center gap-2 text-sm"><input type="checkbox" id="studentUpdateAttendance" onchange="renderIndividualResetSummary()"/> Điểm danh</label><label class="flex items-center gap-2 text-sm"><input type="checkbox" id="studentUpdateTuition" onchange="renderIndividualResetSummary()"/> Học phí</label></div></div>
+      <div id="studentUpdatePreview" class="rounded-xl bg-slate-50 dark:bg-slate-900 p-3 text-sm" aria-live="polite"></div>
+      <div id="studentUpdateError" class="text-rose-700 dark:text-rose-300 text-sm whitespace-pre-line max-h-48 overflow-auto" role="alert"></div>
+      <div class="space-y-2 border-t border-slate-200 dark:border-slate-700 pt-3"><button type="button" id="studentUpdateBackup" onclick="backupStudentUpdate()" class="px-3 py-2 rounded-xl bg-amber-100 text-amber-900 font-bold text-sm disabled:opacity-50">Tải sao lưu JSON</button><p id="studentUpdateBackupStatus" class="text-xs text-slate-500"></p><label class="flex items-start gap-2 text-sm"><input type="checkbox" id="studentUpdateAck" class="mt-1" onchange="updateStudentUpdateControls()"/> Tôi đã kiểm tra bản sao lưu và đối chiếu dữ liệu xem trước.</label></div>
+      <label id="studentUpdatePaidAckWrap" class="flex items-start gap-2 text-sm text-rose-700 dark:text-rose-300"><input id="studentUpdatePaidAck" type="checkbox" class="mt-1" onchange="updateStudentUpdateControls()"/> Tôi xác nhận thay đổi các khoản học phí đã thu, kể cả hủy xác nhận thu nếu file yêu cầu.</label>
+      <div id="studentUpdateAuth" class="space-y-2"><label for="studentUpdateCode" class="block text-sm font-bold">Gõ đúng mã môn sinh để xác nhận</label><input id="studentUpdateCode" type="text" autocomplete="off" maxlength="80" oninput="updateStudentUpdateControls()" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-900"/><label for="studentUpdatePassword" class="block text-sm font-bold">Mật khẩu Admin hiện tại</label><input id="studentUpdatePassword" type="password" autocomplete="current-password" maxlength="128" oninput="updateStudentUpdateControls()" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-900"/></div>
+      <div class="flex justify-end gap-2"><button type="button" onclick="clearStudentUpdateDialog()" class="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold">Hủy</button><button type="button" id="studentUpdateSubmit" onclick="commitStudentUpdate()" class="px-4 py-2 rounded-xl bg-vvnBlue text-vvnYellow font-bold disabled:opacity-50" disabled></button></div></fieldset></div>`;
+      document.body.append(d);
+      d.addEventListener('cancel',e=>{e.preventDefault();if(!studentUpdateDraft?.working)clearStudentUpdateDialog();});
+    }
+    function updateStudentUpdateControls(){
+      const d=studentUpdateDraft;if(!d)return;
+      const own=d.owner===currentSession?.id&&d.revision===revision;
+      const paidNeeded=d.mode==='import'&&!!d.summary?.changedPaid;
+      const ok=own&&d.valid&&!d.working;
+      updEl('studentUpdateFields').disabled=!!d.working;updEl('studentUpdateClose').disabled=!!d.working;
+      updEl('studentUpdateBackup').disabled=!ok;
+      updEl('studentUpdateAck').disabled=d.backupRevision!==d.revision;
+      updEl('studentUpdatePaidAckWrap').classList.toggle('hidden',!paidNeeded);
+      const auth=d.mode!=='individual'||(updEl('studentUpdateCode').value===d.studentCode&&updEl('studentUpdatePassword').value.length>0);
+      updEl('studentUpdateSubmit').disabled=!(ok&&d.backupRevision===d.revision&&updEl('studentUpdateAck').checked&&(!paidNeeded||updEl('studentUpdatePaidAck').checked)&&auth);
+    }
+    function openStudentUpdateDialog(mode,id=''){
+      if(!guard('admin')||busy||attendanceHasPending())return showToast('Hãy lưu xong các thay đổi trước khi tiếp tục.','warning');
+      if(!['individual','import'].includes(mode))return;
+      const st=mode==='individual'?appData.students.find(s=>s.id===id):null;
+      if(mode==='individual'&&!st)return showToast('Không tìm thấy môn sinh.','warning');
+      configureStudentUpdateUI();clearStudentUpdateDialog();
+      studentUpdateDraft={mode,studentId:st?.id,studentCode:st?.studentCode,owner:currentSession.id,revision,valid:false,working:false,backupRevision:null,payload:null,summary:null};
+      updEl('studentUpdateTitle').textContent=st?'Reset riêng môn sinh':'Nhập bổ sung / cập nhật Excel';
+      updEl('studentUpdateSubtitle').textContent=st?st.studentCode+' · '+st.name:'Không xóa các hồ sơ, học phí hoặc điểm danh khác.';
+      updEl('studentUpdateImportSection').classList.toggle('hidden',!!st);
+      updEl('studentUpdateResetSection').classList.toggle('hidden',!st);
+      updEl('studentUpdateAuth').classList.toggle('hidden',!st);
+      updEl('studentUpdateSubmit').textContent=st?'Xác nhận reset cá nhân':'Xác nhận cập nhật';
+      updEl('studentUpdateSubmit').className='px-4 py-2 rounded-xl font-bold disabled:opacity-50 '+(st?'bg-rose-600 text-white':'bg-vvnBlue text-vvnYellow');
+      updEl('studentUpdateError').textContent='';updEl('studentUpdateBackupStatus').textContent='';
+      updEl('studentUpdateAck').checked=false;updEl('studentUpdatePaidAck').checked=false;
+      if(st){
+        const months=new Set([getCurrentMonth(),...Object.keys(appData.attendance||{}).filter(m=>Object.hasOwn(appData.attendance[m],id)),...Object.keys(appData.tuition||{}).filter(m=>Object.hasOwn(appData.tuition[m],id))]);
+        updEl('studentUpdateScope').replaceChildren(new Option('Toàn bộ thời gian','all'),...[...months].sort().reverse().map(m=>new Option(m.split('-').reverse().join('/'),m)));
+        updEl('studentUpdateScope').value=getCurrentMonth();
+        updEl('studentUpdateAttendance').checked=false;updEl('studentUpdateTuition').checked=false;
+        updEl('studentUpdateCode').placeholder=st.studentCode;renderIndividualResetSummary();
+      }else{updEl('studentUpdateImportMode').value=appData.students.length?'existing':'merge';updEl('studentUpdatePreview').textContent='Chưa chọn file Excel.';updateStudentUpdateControls();}
+      updEl('studentUpdateDialog').showModal();
+    }
+    function renderIndividualResetSummary(){
+      const d=studentUpdateDraft;if(!d||d.mode!=='individual')return;
+      const id=d.studentId,scope=updEl('studentUpdateScope').value,kinds=[];
+      if(updEl('studentUpdateAttendance').checked)kinds.push('attendance');
+      if(updEl('studentUpdateTuition').checked)kinds.push('tuition');
+      d.payload={studentId:id,scope,kinds};let cells=0,months=0,total=0;
+      if(kinds.includes('attendance'))for(const [m,rows] of Object.entries(appData.attendance||{}))if(scope==='all'||scope===m)cells+=Object.values(rows[id]||{}).filter(Boolean).length;
+      if(kinds.includes('tuition'))for(const [m,rows] of Object.entries(appData.tuition||{}))if((scope==='all'||scope===m)&&rows[id]){months++;if(rows[id].paid)total+=Number(rows[id].amount||0);}
+      d.valid=kinds.length>0&&(cells>0||months>0);updEl('studentUpdateAck').checked=false;
+      updEl('studentUpdatePreview').innerHTML=`<b>Dữ liệu sẽ xóa:</b><div class="mt-2 grid grid-cols-2 gap-2"><div>Ô điểm danh: <b>${cells}</b></div><div>Tháng học phí: <b>${months}</b></div><div class="col-span-2 text-rose-700">Tiền đã thu sẽ bỏ ghi nhận: <b>${formatVND(total)}</b></div></div>${d.valid?'':'<p class="mt-2 text-slate-500">Chọn loại dữ liệu và thời gian có bản ghi cần reset.</p>'}`;
+      updateStudentUpdateControls();
+    }
+    function renderStudentUpdateSummary(){
+      const d=studentUpdateDraft;if(!d||!d.summary)return;
+      const s=d.summary,rows=s.profileExamples.map(r=>'<li>'+esc(r.code+' · '+(r.oldName&&r.oldName!==r.name?r.oldName+' → ':'')+r.name+' · '+r.kind)+'</li>').join('');
+      const fees=s.feeExamples.map(r=>'<li>'+esc(r.code+' · '+r.month.split('-').reverse().join('/')+' · '+(r.paid?formatVND(r.amount)+' · '+r.paidAt:'Chưa thu')+' · '+r.kind)+'</li>').join('');
+      const changed=s.paidExamples.map(r=>'<li>'+esc(r.code+' · '+r.month+' · '+formatVND(r.oldAmount)+' → '+formatVND(r.newAmount)+' · '+(r.oldDate||'—')+' → '+(r.newDate||'—'))+'</li>').join('');
+      updEl('studentUpdatePreview').innerHTML=`<div class="grid grid-cols-2 sm:grid-cols-3 gap-3"><div>Thêm mới hồ sơ<br><b class="text-xl">${s.newStudents}</b></div><div>Cập nhật hồ sơ<br><b class="text-xl">${s.updatedStudents}</b></div><div>Hồ sơ không đổi<br><b class="text-xl">${s.unchangedStudents}</b></div><div>Thêm khoản phí<br><b class="text-xl">${s.newFees}</b></div><div>Cập nhật khoản phí<br><b class="text-xl">${s.updatedFees}</b></div><div>Khoản phí không đổi<br><b class="text-xl">${s.unchangedFees}</b></div></div><p class="my-2">Tổng tiền đã thu của các dòng trong file: <b>${formatVND(s.paidTotal)}</b> (không phải số thu tăng thêm).</p>${s.phoneChanges?'<p class="text-amber-700 font-bold">Có '+s.phoneChanges+' thay đổi SĐT phụ huynh. Liên kết cũ không còn khớp sẽ bị gỡ; Admin cần xác minh và liên kết lại.</p>':''}${rows?'<div class="mt-2 border-t pt-2"><b>Hồ sơ mẫu</b><ul class="text-xs space-y-1">'+rows+'</ul></div>':''}${fees?'<div class="mt-2 border-t pt-2"><b>Học phí mẫu</b><ul class="text-xs space-y-1">'+fees+'</ul></div>':''}${s.changedPaid?'<div class="mt-2 bg-rose-50 text-rose-800 rounded-lg p-2"><b>'+s.changedPaid+' khoản đã thu sẽ thay đổi ('+s.reversedPaid+' khoản thành Chưa thu).</b><ul class="text-xs space-y-1">'+changed+'</ul></div>':''}`;
+    }
+    function changeStudentUpdateImportMode(){
+      const d=studentUpdateDraft;if(!d||d.mode!=='import'||d.working)return;
+      updEl('studentUpdateFile').value='';d.valid=false;d.summary=null;d.payload=null;d.backupRevision=null;
+      updEl('studentUpdateAck').checked=false;updEl('studentUpdatePaidAck').checked=false;
+      updEl('studentUpdateError').textContent='';updEl('studentUpdateBackupStatus').textContent='';
+      updEl('studentUpdatePreview').textContent='Chọn lại file Excel để kiểm tra theo chế độ mới.';
+      updateStudentUpdateControls();
+    }
+    async function previewStudentUpdateFile(e){
+      const d=studentUpdateDraft,file=e.target.files?.[0];if(!d||d.mode!=='import'||d.working||!file)return;
+      d.valid=false;d.working=true;d.summary=null;d.payload=null;d.backupRevision=null;
+      updEl('studentUpdateAck').checked=false;updEl('studentUpdatePaidAck').checked=false;updEl('studentUpdateError').textContent='';updEl('studentUpdateBackupStatus').textContent='';updEl('studentUpdatePreview').textContent='Đang kiểm tra file Excel…';updateStudentUpdateControls();
+      try{
+        const payload=await readStudentUpdateWorkbook(file);
+        if(studentUpdateDraft!==d)return;
+        if(payload.errors.length)throw Error(payload.errors.slice(0,30).join('\n')+(payload.errors.length>30?'\n… và '+(payload.errors.length-30)+' lỗi khác.':''));
+        d.payload={profiles:payload.profiles,fees:payload.fees,existingOnly:updEl('studentUpdateImportMode').value==='existing'};
+        if(new TextEncoder().encode(JSON.stringify(d.payload)).length>2_600_000)throw Error('File quá lớn. Hãy chia thành nhiều file bổ sung.');
+        const r=await api('students_upsert_preview',{revision:d.revision,...d.payload});
+        if(studentUpdateDraft!==d)return;
+        d.summary=r.summary;d.valid=true;renderStudentUpdateSummary();
+      }catch(err){if(studentUpdateDraft===d){updEl('studentUpdateError').textContent=err.message;updEl('studentUpdatePreview').textContent='Chưa có bản xem trước hợp lệ. Không có dữ liệu nào bị thay đổi.';if(err.status===401)clearLocalSession();}}
+      finally{if(studentUpdateDraft===d){d.working=false;updateStudentUpdateControls();}}
+    }
+    async function backupStudentUpdate(){
+      const d=studentUpdateDraft;if(!guard('admin')||busy||!d?.valid||d.working||d.revision!==revision)return;
+      d.working=true;d.backupRevision=null;updEl('studentUpdateAck').checked=false;updateStudentUpdateControls();
+      try{
+        const latest=await api('me');
+        if(studentUpdateDraft!==d||latest.session.id!==d.owner)return;
+        if(latest.revision!==d.revision){acceptSnapshot(latest);refreshVisible();throw Error('Dữ liệu đã thay đổi. Đóng cửa sổ, mở lại và xem trước lại.');}
+        const {adminAccounts,coachAccounts,studentAccounts,parentAccounts,...records}=latest.data;
+        downloadResetFile(new Blob([JSON.stringify(records,null,2)],{type:'application/json'}),'vovinam-backup-truoc-cap-nhat-'+dateVN()+'-r'+latest.revision+'.json');
+        d.backupRevision=latest.revision;updEl('studentUpdateBackupStatus').textContent='Đã yêu cầu tải sao lưu JSON. Kiểm tra file trên máy trước khi xác nhận.';
+      }catch(err){if(studentUpdateDraft===d){updEl('studentUpdateBackupStatus').textContent=err.message;if(err.status===401)clearLocalSession();}}
+      finally{if(studentUpdateDraft===d){d.working=false;updateStudentUpdateControls();}}
+    }
+    async function commitStudentUpdate(){
+      const d=studentUpdateDraft;if(!guard('admin')||busy||attendanceHasPending()||!d?.valid||d.working||d.owner!==currentSession.id||d.revision!==revision||d.backupRevision!==revision||!updEl('studentUpdateAck').checked)return;
+      const one=d.mode==='individual',paidConfirmed=updEl('studentUpdatePaidAck').checked;
+      const password=updEl('studentUpdatePassword').value,confirmation=updEl('studentUpdateCode').value;
+      if(one&&(!password||confirmation!==d.studentCode)||!one&&d.summary?.changedPaid&&!paidConfirmed)return;
+      if(!confirm(one?'Xác nhận reset dữ liệu đã chọn của '+d.studentCode+'? Mã số và hồ sơ vẫn giữ nguyên.':'Xác nhận cập nhật file Excel theo mã số? Các dữ liệu ngoài file được giữ nguyên.'))return;
+      d.working=true;updateStudentUpdateControls();setBusy(true);updEl('studentUpdateError').textContent='';
+      try{
+        const common={revision:d.revision,backupRevision:d.backupRevision,backupConfirmed:true,...d.payload};
+        const r=await api(one?'student_reset_one':'students_upsert_commit',one?{...common,confirmation,password}:{...common,confirmed:true,confirmPaidChanges:paidConfirmed});
+        acceptSnapshot(r);clearStudentUpdateDialog();currentReceiptCtx=null;refreshVisible();
+        const s=one?r.resetSummary:r.importSummary;
+        showToast(one?'Đã reset '+s.studentCode+' · '+s.attendanceCells+' ô điểm danh · '+s.tuitionMonths+' tháng học phí.':'Đã xử lý Excel: thêm '+s.newStudents+', cập nhật '+s.updatedStudents+' hồ sơ; thêm/cập nhật '+(s.newFees+s.updatedFees)+' khoản học phí.');
+      }catch(err){
+        if(err.status===401)clearLocalSession();
+        else if(studentUpdateDraft===d){d.backupRevision=null;updEl('studentUpdateAck').checked=false;updEl('studentUpdateError').textContent=err.message+' Hãy kiểm tra dữ liệu trước khi thực hiện lại.';if(err.status===409){try{acceptSnapshot(await api('me'));refreshVisible();}catch{}}}
+      }finally{setBusy(false);if(studentUpdateDraft===d){d.working=false;updEl('studentUpdatePassword').value='';updateStudentUpdateControls();}}
     }
 
     // Birth date is used only as an explicitly issued first-login password.
@@ -3699,6 +3938,7 @@ const THEME_KEY='vvn_theme_v6';
       configureExcusedAttendanceUI();
       configureStudentSelectionUI();
       configureStudentResetUI();
+      configureStudentUpdateUI();
       document.getElementById('globalMonthPicker').value=currentMonthVN();
       document.getElementById('stuDob').max=dateVN();document.getElementById('stuBeltDate').max=dateVN();
       renderLogos();switchLoginTab(readRememberedLogin()?.role||'admin');

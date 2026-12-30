@@ -314,3 +314,110 @@ export function replaceStudentDataset(old, mode, submittedStudents, submittedFee
   // from the client. Preserve their original records exactly.
   return {...structuredClone(old),students:checked.students,attendance:{},tuition:checked.tuition};
 }
+
+// Targeted reset deliberately preserves the roster, codes, credentials, status
+// history and every record belonging to another pupil.
+export function resetStudentRecords(old,studentId,scope,kinds){
+  const id=safeKey(studentId),st=old.students.find(s=>s.id===id);
+  if(!st)throw new AppError(404,'Không tìm thấy môn sinh.');
+  if(scope!=='all'&&!monthValid(scope))fail('Tháng reset không hợp lệ.');
+  if(!Array.isArray(kinds)||!kinds.length||kinds.length>2||new Set(kinds).size!==kinds.length||kinds.some(k=>!['attendance','tuition'].includes(k)))fail('Chọn ít nhất một loại dữ liệu cần reset.');
+  const data=structuredClone(old),summary={studentCode:st.studentCode,attendanceCells:0,tuitionMonths:0,paidMonths:0,paidTotal:0};
+  if(kinds.includes('attendance'))for(const [m,rows] of Object.entries(data.attendance||{})){
+    if(scope!=='all'&&m!==scope||!Object.hasOwn(rows,id))continue;
+    summary.attendanceCells+=Object.values(rows[id]||{}).filter(Boolean).length;delete rows[id];
+    if(!Object.keys(rows).length)delete data.attendance[m];
+  }
+  if(kinds.includes('tuition'))for(const [m,rows] of Object.entries(data.tuition||{})){
+    if(scope!=='all'&&m!==scope||!Object.hasOwn(rows,id))continue;
+    const fee=rows[id];summary.tuitionMonths++;if(fee.paid){summary.paidMonths++;summary.paidTotal+=num(fee.amount);}
+    delete rows[id];if(!Object.keys(rows).length)delete data.tuition[m];
+  }
+  return {data,summary};
+}
+
+// A sparse import keyed only by the issued public code (case-insensitive).
+// Never accept an internal ID, credentials, or arbitrary state from the file.
+const IMPORT_PROFILE_FIELDS=new Set(['name','dob','birthYear','enrollmentDate','gender','phone','personalPhone','cccd','zaloPhone','address','clb','belt','baseFee','discount','examBatch','beltDate','status']);
+const IMPORT_FEE_FIELDS=new Set(['studentCode','month','baseFee','discount','received','paidAt','paid']);
+const importSame=(a,b,keys)=>keys.every(k=>(a?.[k]??'')===(b?.[k]??''));
+export function mergeStudentWorkbook(old,profileRows,feeRows,newId){
+  const profiles=arr(profileRows,10000),fees=arr(feeRows,10000);
+  if(!profiles.length&&!fees.length)fail('File không có dữ liệu cần nhập.');
+  const next=structuredClone(old),existing=new Map(old.students.map(s=>[s.studentCode.toLowerCase(),s]));
+  const byCode=new Map(next.students.map(s=>[s.studentCode.toLowerCase(),s])),seen=new Set(),feeSeen=new Set();
+  const summary={newStudents:0,updatedStudents:0,unchangedStudents:0,newFees:0,updatedFees:0,unchangedFees:0,changedPaid:0,reversedPaid:0,phoneChanges:0,paidTotal:0,profileExamples:[],feeExamples:[],paidExamples:[]};
+  for(let i=0;i<profiles.length;i++){
+    try{
+      const row=obj(profiles[i]);if(Object.keys(row).some(k=>!['studentCode','fields'].includes(k)))fail('Cột hồ sơ không hợp lệ.');
+      const code=clean(row.studentCode,80,true),key=loginName(code);
+      if(seen.has(key))fail('Trùng mã môn sinh.');seen.add(key);
+      const patch=obj(row.fields);
+      if(Object.keys(patch).some(k=>!IMPORT_PROFILE_FIELDS.has(k)))fail('Thông tin cập nhật không hợp lệ.');
+      // Blank text cells are omissions, even for a direct API call. Birth
+      // representations are handled together when a new date/year is provided.
+      const fields=Object.fromEntries(Object.entries(patch).filter(([k,v])=>v!==''&&v!=null));
+      let st=byCode.get(key);const was=existing.get(key);
+      if(st&&Object.hasOwn(fields,'status')){
+        if(fields.status!==studentStatusOn(st))fail('Thay đổi trạng thái đang học/nghỉ học tại chức năng Tạm nghỉ / Học lại để giữ lịch sử.');
+        delete fields.status;
+      }
+      if(!st){
+        if(!fields.name)fail('Mã mới cần Họ tên.');
+        st={id:newId(),studentCode:code,name:fields.name,clb:'Chưa phân CLB',belt:'Lam đai',status:'Đang học',statusHistory:[],baseFee:300000,discount:0};
+        next.students.push(st);byCode.set(key,st);
+      }
+      if(Object.hasOwn(fields,'dob')&&Object.hasOwn(fields,'birthYear'))fail('Chỉ nhập ngày sinh đầy đủ hoặc năm sinh.');
+      if(Object.hasOwn(fields,'dob'))st.birthYear='';
+      if(Object.hasOwn(fields,'birthYear'))st.dob='';
+      Object.assign(st,fields);
+      // Per-row normalization makes errors traceable. Keep server-owned ID,
+      // history, and code spelling untouched on existing pupils.
+      const validated=normalizeState({...emptyState(),students:[st]}).students[0];
+      Object.assign(st,validated);
+      if(!was)summary.newStudents++;
+      else if(!importSame(st,was,[...IMPORT_PROFILE_FIELDS]))summary.updatedStudents++;
+      else summary.unchangedStudents++;
+      if(was&&normalizePhone(was.phone)!==normalizePhone(st.phone))summary.phoneChanges++;
+      if(summary.profileExamples.length<8)summary.profileExamples.push({code:st.studentCode,name:st.name,oldName:was?.name||'',kind:was?'Cập nhật':'Thêm mới'});
+    }catch(e){throw new AppError(400,'Môn sinh · dòng dữ liệu '+(i+1)+': '+e.message);}
+  }
+  for(let i=0;i<fees.length;i++){
+    try{
+      const f=obj(fees[i]);if(Object.keys(f).some(k=>!IMPORT_FEE_FIELDS.has(k)))fail('Cột học phí không hợp lệ.');
+      const key=loginName(clean(f.studentCode,80,true)),st=byCode.get(key);
+      if(!st)fail('Mã môn sinh không tồn tại. Hãy bổ sung hồ sơ trước.');
+      if(!monthValid(f.month))fail('Tháng học phí không hợp lệ.');
+      if(st.enrollmentDate&&f.month<st.enrollmentDate.slice(0,7))fail('Tháng học phí trước tháng vào học.');
+      const pair=st.id+'|'+f.month;if(feeSeen.has(pair))fail('Trùng mã môn sinh và tháng học phí.');feeSeen.add(pair);
+      const prev=old.tuition?.[f.month]?.[st.id];
+      const baseFee=num(f.baseFee??prev?.baseFee??st.baseFee),discount=num(f.discount??prev?.discount??st.discount),amount=baseFee-discount;
+      if(amount<0)fail('Miễn giảm vượt học phí gốc.');
+      const paid=f.paid??prev?.paid;
+      if(typeof paid!=='boolean')fail('Khoản mới cần trạng thái Đã thu hoặc Chưa thu.');
+      let paidAt='';
+      if(paid){
+        paidAt=f.paidAt??(prev?.paid?prev.paidAt:undefined);
+        if(!paidAt|| (f.paidAt!=null&&(!dateValid(paidAt)||paidAt>dateVN())))fail('Đã thu cần ngày đóng hợp lệ, không ở tương lai.');
+        const received=f.received??(prev?.paid?prev.amount:undefined);
+        if(received==null||num(received)!==amount||amount<=0)fail('Số tiền đã thu phải dương và khớp học phí gốc trừ miễn giảm.');
+      }else{
+        if(f.paidAt||f.received!=null&&num(f.received)!==0)fail('Chưa thu không được có ngày đóng hoặc số tiền đã thu.');
+      }
+      const curr={paid,paidAt,baseFee,discount,amount};
+      const same=prev&&importSame(prev,curr,['paid','paidAt','baseFee','discount','amount']);
+      if(same)summary.unchangedFees++;
+      else{
+        if(prev){summary.updatedFees++;if(prev.paid){summary.changedPaid++;if(!paid)summary.reversedPaid++;if(summary.paidExamples.length<12)summary.paidExamples.push({code:st.studentCode,month:f.month,oldAmount:prev.amount,newAmount:paid?amount:0,oldDate:prev.paidAt,newDate:paidAt});}}
+        else summary.newFees++;
+        next.tuition[f.month]??=Object.create(null);next.tuition[f.month][st.id]=curr;
+      }
+      if(paid)summary.paidTotal+=amount;
+      if(summary.feeExamples.length<8)summary.feeExamples.push({code:st.studentCode,month:f.month,paid,paidAt,amount,kind:prev?(same?'Giữ nguyên':'Cập nhật'):'Thêm mới'});
+    }catch(e){throw new AppError(400,'Học phí · dòng dữ liệu '+(i+1)+': '+e.message);}
+  }
+  // Reuse enrollment/status/history constraints, but preserve unrelated
+  // records exactly (including historical, manually entered ledger entries).
+  applyAdmin(old,next);
+  return {data:next,summary};
+}

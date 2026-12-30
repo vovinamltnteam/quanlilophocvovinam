@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {getPool,transaction} from '../server/db.mjs';
 import {theoryAction} from '../server/theory.mjs';
-import {AppError,loginName,birthDatePassword,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach,replaceStudentDataset} from '../server/domain.mjs';
+import {AppError,loginName,birthDatePassword,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach,replaceStudentDataset,resetStudentRecords,mergeStudentWorkbook} from '../server/domain.mjs';
 import {sha,token,hashPassword,verifyPassword,passwordOK,equalSecret,cookieValue,sessionCookie} from '../server/security.mjs';
 const fail=(status,msg)=>{throw new AppError(status,msg);};
 const json=(status,body,cookie)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff',...(cookie?{'Set-Cookie':cookie}:{})}});
@@ -167,6 +167,48 @@ export async function handle(req){
         await audit(c,a,a.role==='coach'?'attendance_saved':'data_saved',result.rows[0].revision);
         return await snapshot(c,a);
       });return json(200,result);
+    }
+    if(action==='students_upsert_preview'||action==='students_upsert_commit'){
+      requireRole(actor,'admin');
+      const preview=action==='students_upsert_preview';
+      if(!Number.isInteger(b.revision))fail(400,'Thiếu phiên bản dữ liệu.');
+      const result=await transaction(async c=>{
+        const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change)fail(403,'Hãy đổi mật khẩu trước khi tiếp tục.');
+        const old=await findState(c,true);
+        if(!old||b.revision!==old.revision)fail(409,'Dữ liệu đã thay đổi. Tải lại và xem trước Excel lại.');
+        const {data,summary}=mergeStudentWorkbook(old.data,b.profiles,b.fees,randomUUID);
+        if(b.existingOnly===true&&summary.newStudents)fail(400,'File có '+summary.newStudents+' mã số chưa tồn tại. Kiểm tra mã đã cấp hoặc chọn chế độ Thêm mới và cập nhật theo mã số.');
+        if(Buffer.byteLength(JSON.stringify(data))>2_700_000)fail(413,'Dữ liệu vượt giới hạn phiên bản này. Chưa cập nhật.');
+        if(preview)return {revision:old.revision,summary};
+        if(b.confirmed!==true||b.backupConfirmed!==true||b.backupRevision!==old.revision)fail(400,'Cần sao lưu và xác nhận bản xem trước.');
+        if(summary.changedPaid&&b.confirmPaidChanges!==true)fail(400,'Cần xác nhận rõ thay đổi các khoản đã thu.');
+        const changes=summary.newStudents+summary.updatedStudents+summary.newFees+summary.updatedFees;
+        if(!changes)return {...await snapshot(c,a),importSummary:summary};
+        const r=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
+        if(count(r)!==1)fail(409,'Dữ liệu đã thay đổi.');
+        await reconcileParentLinks(c,data);
+        await audit(c,a,'students_upsert:'+summary.newStudents+':'+summary.updatedStudents+':'+summary.newFees+':'+summary.updatedFees,r.rows[0].revision);
+        return {...await snapshot(c,a),importSummary:summary};
+      });return json(200,result);
+    }
+    if(action==='student_reset_one'){
+      requireRole(actor,'admin');
+      if(b.backupConfirmed!==true||b.backupRevision!==b.revision||!Number.isInteger(b.revision))fail(400,'Cần sao lưu dữ liệu trước khi reset.');
+      await throttle('student-reset-one:'+actor.id,8);
+      if(!await verifyPassword(b.password,actor.password_hash))fail(403,'Mật khẩu Admin không đúng.');
+      const response=await transaction(async c=>{
+        const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change||a.password_hash!==actor.password_hash)fail(403,'Hãy đăng nhập lại.');
+        const old=await findState(c,true);if(!old||b.revision!==old.revision)fail(409,'Dữ liệu đã thay đổi. Hãy tải lại và sao lưu lại.');
+        const st=old.data.students.find(x=>x.id===b.studentId);
+        if(!st)fail(404,'Không tìm thấy môn sinh.');
+        if(b.confirmation!==st.studentCode)fail(400,'Gõ chính xác mã môn sinh cần reset.');
+        const {data,summary}=resetStudentRecords(old.data,b.studentId,b.scope,b.kinds);
+        if(!summary.attendanceCells&&!summary.tuitionMonths)return {...await snapshot(c,a),resetSummary:summary};
+        const r=await c.query('update vovinam.state set data=$1::jsonb,revision=revision+1,updated_at=now() where id=1 and revision=$2 returning revision',[JSON.stringify(data),old.revision]);
+        if(count(r)!==1)fail(409,'Dữ liệu đã thay đổi.');
+        await audit(c,a,'student_reset_one:'+st.id+':'+b.scope+':'+summary.attendanceCells+':'+summary.tuitionMonths,r.rows[0].revision);
+        return {...await snapshot(c,a),resetSummary:summary};
+      });return json(200,response);
     }
     // A separate high-impact admin operation. Backup acknowledgement, typed
     // confirmation, re-authentication and the same locked revision are required.

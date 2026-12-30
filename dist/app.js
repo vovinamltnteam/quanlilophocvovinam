@@ -1,6 +1,7 @@
 const THEME_KEY='vvn_theme_v6';
     const REMEMBER_LOGIN_KEY='vvn_saved_username_v6';
     let portalChildId='',loginInFlight=false,parentEditingPhone='',candidatePhone='',logoReadVersion=0;
+    let rolePreview=null;
     function normalizeMobile(value){
       if(typeof value!=='string'||value.length>40)return '';
       let s=value.trim().replace(/[\s.()-]/g,'');
@@ -44,11 +45,11 @@ const THEME_KEY='vvn_theme_v6';
     }
     function activeInMonth(st,m){
       const [y,mo]=m.split('-').map(Number),n=new Date(Date.UTC(y,mo,0)).getUTCDate();
-      for(let i=1;i<=n;i++)if(statusOn(st,m+'-'+String(i).padStart(2,'0'))==='Đang học')return true;
+      for(let i=1;i<=n;i++){const day=m+'-'+String(i).padStart(2,'0');if((!st.enrollmentDate||day>=st.enrollmentDate)&&statusOn(st,day)==='Đang học')return true;}
       return false;
     }
     function attendanceClubAllowed(st){return !!st&&(allowed('admin')||(allowed('coach')&&currentSession.clubs?.includes(st.clb)));}
-    function canAttend(st,day=dateVN()){return attendanceClubAllowed(st)&&statusOn(st,day)==='Đang học';}
+    function canAttend(st,day=dateVN()){return attendanceClubAllowed(st)&&(!st.enrollmentDate||st.enrollmentDate<=day)&&statusOn(st,day)==='Đang học';}
     function attendanceMonthStudent(st,m){return attendanceClubAllowed(st)&&(activeInMonth(st,m)||!!Object.keys(appData.attendance[m]?.[st.id]||{}).length);}
     function statusColor(st){const status=statusOn(st);return status==='Đang học'?'bg-emerald-100 text-emerald-700':status==='Tạm nghỉ'?'bg-amber-100 text-amber-800':'bg-rose-100 text-rose-700';}
     function statusNote(st){
@@ -171,18 +172,27 @@ const THEME_KEY='vvn_theme_v6';
     function validBackup(d) {return !!d&&Array.isArray(d.students)&&Array.isArray(d.ledger)&&d.attendance&&d.tuition&&d.bankInfo;}
 
     async function api(action,params={}) {
-      const res=await fetch('/api/vovinam',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...params}),cache:'no-store'});
+      if(rolePreview){
+        const operation=action==='me'?'refresh':action;
+        if(!['refresh','theory_list','theory_download'].includes(operation))throw Error('Đang xem trước giao diện. Không thể thay đổi dữ liệu.');
+        return requestApi('admin_preview',{...params,role:rolePreview.role,target:rolePreview.target,operation});
+      }
+      return requestApi(action,params);
+    }
+    async function requestApi(action,params={}) {
+      const res=await fetch('/api/vovinam',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({...params,action}),cache:'no-store'});
       const body=await res.json().catch(()=>({error:'API không phản hồi đúng. Kiểm tra triển khai máy chủ Vercel.'}));
       if(!res.ok){const e=new Error((body.error||'Không thực hiện được.').replace(/học sinh/gi,m=>m[0]===m[0].toUpperCase()?'Môn sinh':'môn sinh'));e.status=res.status;throw e;}return body;
     }
     function acceptSnapshot(result){
       currentSession=result.session;
+      if(rolePreview&&result.preview)rolePreview=result.preview;
       revision=result.revision;appData={...emptyData(),...(result.data||{})};lastConfirmed=structuredClone(appData);
       document.getElementById('saveState').textContent='Đã đồng bộ';
     }
     function setBusy(on){
       busy=on;['mainApp','studentModal','receiptModal'].forEach(id=>{document.getElementById(id).inert=on;});
-      document.getElementById('saveState').textContent=on?'Đang xử lý…':'Đã đồng bộ';
+      document.getElementById('saveState').textContent=on?'Đang xử lý…':rolePreview?'Chỉ xem':'Đã đồng bộ';
     }
     function refreshVisible(){
       if(!currentSession)return;
@@ -191,7 +201,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     async function refreshData(){
       if(busy)return;setBusy(true);
-      try{acceptSnapshot(await api('me'));refreshVisible();showToast('Đã tải dữ liệu mới nhất.');}catch(e){showToast(e.message,'error');if(e.status===401)clearLocalSession();}
+      try{acceptSnapshot(await api('me'));refreshVisible();syncRolePreviewUI();showToast('Đã tải dữ liệu mới nhất.');}catch(e){showToast(e.message,'error');if(e.status===401)clearLocalSession();}
       finally{setBusy(false);}
     }
     function lockPasswordScreen(){
@@ -200,6 +210,7 @@ const THEME_KEY='vvn_theme_v6';
     }
     function showSession(result){acceptSnapshot(result);renderLogos();if(currentSession.mustChange)lockPasswordScreen();else enterApp();}
     function clearLocalSession(){
+      rolePreview=null;document.getElementById('adminPreviewDialog')?.close?.();syncRolePreviewUI();
       clearStudentResetDialog();clearStudentUpdateDialog();
       resetAttendanceQueue();setBulkDays('student',[]);attendanceStatsMonth='';document.getElementById('priorEnrollmentPayments')?.remove?.();
       document.getElementById('leaveDialog')?.close();
@@ -220,7 +231,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     async function saveAppData() {
-      if(!currentSession||busy)return false;
+      if(!currentSession||busy||rolePreview)return false;
       let failed=false;setBusy(true);
       try{
         const result=await api('save',{revision,data:appData});acceptSnapshot(result);return true;
@@ -456,12 +467,13 @@ const THEME_KEY='vvn_theme_v6';
         document.querySelectorAll('.nav-tab-btn').forEach(btn => btn.classList.remove('hidden'));
         switchMainTab('dashboard');
       }
-      v7CloseMenu();
+      v7CloseMenu();syncRolePreviewUI();
       if (window.lucide) lucide.createIcons();
     }
 
     async function logout() {
       if(busy)return;
+      if(rolePreview){await exitRolePreview();return;}
       try{await api('logout');clearLocalSession();}catch(err){showToast('Chưa thể đăng xuất khỏi máy chủ. '+err.message,'error');}
     }
 
@@ -837,7 +849,7 @@ const THEME_KEY='vvn_theme_v6';
       const b = appData.bankInfo || {};
       const transferNote = studentTransferNote(s,m);
       const showQr = b.showQr !== false && !!safeImage(b.qrImage) && !tInfo.paid && !tInfo.exempt;
-      const stats={C:0,V:0,T:0,P:0,L:0}; Object.entries(appData.attendance[m]?.[s.id]||{}).forEach(([day,val])=>{if(day<=dateVN()&&Object.hasOwn(stats,val))stats[val]++;});
+      const stats={C:0,V:0,T:0,P:0,L:0}; Object.entries(appData.attendance[m]?.[s.id]||{}).forEach(([day,val])=>{if(day<=dateVN()&&(!s.enrollmentDate||day>=s.enrollmentDate)&&Object.hasOwn(stats,val))stats[val]++;});
 
       card.innerHTML = `
         <div class="bg-vvnBlue text-white p-5 flex items-center justify-between gap-3">
@@ -847,7 +859,7 @@ const THEME_KEY='vvn_theme_v6';
             <p class="text-xs text-blue-100 mt-1">Ngày vào học: ${esc(displayEnrollmentDate(s))}</p>
             <p class="text-xs text-blue-100 mt-1">${esc(statusOn(s))}${(s.statusHistory||[]).find(e=>e.date>dateVN())?' · '+esc((s.statusHistory||[]).find(e=>e.date>dateVN()).status)+' từ '+esc((s.statusHistory||[]).find(e=>e.date>dateVN()).date.split('-').reverse().join('/')):''}</p>
           </div>
-          <button type="button" onclick="openChangeStudentPwdModal()" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap">Đổi mật khẩu</button>
+          <button type="button" onclick="openChangeStudentPwdModal()" ${rolePreview?'disabled title="Chỉ xem trước"':''} class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap">Đổi mật khẩu</button>
         </div>
         <div class="p-5 space-y-4">
           <div class="v7-portal-fee p-4 rounded-2xl border text-center ${tInfo.exempt||tInfo.notEnrolled?'v7-portal-fee-exempt':tInfo.paid ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'}">
@@ -887,6 +899,7 @@ const THEME_KEY='vvn_theme_v6';
     }
 
     function openChangeStudentPwdModal() {
+      if(rolePreview)return;
       document.getElementById('oldStuPwd').value = '';
       document.getElementById('newStuPwd').value = '';
       document.getElementById('confirmStuPwd').value = '';
@@ -897,6 +910,7 @@ const THEME_KEY='vvn_theme_v6';
     function closeChangeStudentPwdModal() { if(currentSession?.mustChange){logout();return;}document.getElementById('studentPwdModal').classList.add('hidden'); }
 
     async function saveStudentOwnPassword(){
+      if(rolePreview)return;
       const err=document.getElementById('studentPwdError'),oldPassword=document.getElementById('oldStuPwd').value,newPassword=document.getElementById('newStuPwd').value,confirm=document.getElementById('confirmStuPwd').value;
       if(!validPassword(newPassword)||newPassword!==confirm){err.textContent='Mật khẩu mới từ 8 ký tự và xác nhận phải khớp.';err.classList.remove('hidden');return;}
       const btn=document.querySelector('#studentPwdModal button[onclick="saveStudentOwnPassword()"]');btn.disabled=true;
@@ -2439,7 +2453,7 @@ const THEME_KEY='vvn_theme_v6';
       if(!pending)attendanceError='';
       attendanceLock(pending);
       const status=document.getElementById('attendanceSyncStatus'),save=document.getElementById('attendanceSyncSave'),discard=document.getElementById('attendanceSyncDiscard'),global=document.getElementById('saveState');
-      const text=attendanceError?(count+' ô chưa xác nhận lưu. '+attendanceError):attendanceRecovering?'Đang kiểm tra dữ liệu máy chủ…':attendanceFlight?'Đang lưu điểm danh · '+count+' ô chờ xác nhận':count?'Đã chọn '+count+' ô · tự động lưu…':'Đã đồng bộ điểm danh';
+      const text=rolePreview?'Chế độ xem trước · không ghi dữ liệu':attendanceError?(count+' ô chưa xác nhận lưu. '+attendanceError):attendanceRecovering?'Đang kiểm tra dữ liệu máy chủ…':attendanceFlight?'Đang lưu điểm danh · '+count+' ô chờ xác nhận':count?'Đã chọn '+count+' ô · tự động lưu…':'Đã đồng bộ điểm danh';
       if(status){status.textContent=text;status.className='text-xs font-bold '+(attendanceError?'text-rose-600 dark:text-rose-400':pending?'text-amber-700 dark:text-amber-300':'text-emerald-700 dark:text-emerald-400');}
       if(save){save.disabled=!count||!!attendanceFlight||attendanceRecovering;save.textContent=attendanceError?'Thử lưu lại':'Lưu ngay';}
       if(discard){discard.disabled=!count||!!attendanceFlight||attendanceRecovering;discard.classList.toggle('hidden',!count);}
@@ -2481,7 +2495,7 @@ const THEME_KEY='vvn_theme_v6';
       if(box)box.innerHTML=options.map(d=>`<button type="button" data-date="${d.key}" aria-pressed="${chosen.has(d.key)}" onclick="toggleBulkDate('${scope}','${d.key}')" class="px-2.5 py-2 rounded-lg text-xs font-bold border whitespace-nowrap ${chosen.has(d.key)?'bg-vvnBlue text-white border-vvnBlue dark:bg-blue-700':'bg-slate-50 text-slate-600 border-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:border-slate-600'}">${chosen.has(d.key)?'✓ ':''}${esc(d.label)}</button>`).join('')||'<span class="text-xs text-slate-500">Chưa có ngày có thể điểm danh trong tháng/lịch này.</span>';
     }
     function bulkDateSelectionAllowed(scope){
-      return scope==='coach'?allowed('admin')&&!busy:scope==='student'&&(allowed('admin')||allowed('coach'))&&(!busy||attendanceOwnsBusy)&&!attendanceRecovering;
+      return !rolePreview&&(scope==='coach'?allowed('admin')&&!busy:scope==='student'&&(allowed('admin')||allowed('coach'))&&(!busy||attendanceOwnsBusy)&&!attendanceRecovering);
     }
     function notifyBulkDateChange(scope){
       renderBulkDateControls(scope);if(scope==='coach')updateCoachPayBulkUI();
@@ -2559,7 +2573,7 @@ const THEME_KEY='vvn_theme_v6';
     function configureExcusedAttendanceUI(){
       const label=document.getElementById('attMonthLabel');
       const info=label?.parentElement?.parentElement?.querySelector('p');
-      if(info&&!info.dataset.attendanceLabels){info.dataset.attendanceLabels='1';info.innerHTML='Chạm từng ô: <strong>C</strong> Có mặt · <strong>V</strong> Vắng · <strong>T</strong> Đi trễ · <strong class="text-blue-600">P</strong> Nghỉ có phép · <strong>L</strong> Lễ/Tết. P, L không tính vào tỷ lệ vắng. N là tạm nghỉ hoặc nghỉ học.';}
+      if(info&&!info.dataset.attendanceLabels){info.dataset.attendanceLabels='1';info.innerHTML='Chạm từng ô: <strong>C</strong> Có mặt · <strong>V</strong> Vắng · <strong>T</strong> Đi trễ · <strong class="text-blue-600">P</strong> Nghỉ có phép · <strong>L</strong> Lễ/Tết. P, L không tính vào tỷ lệ vắng. N là tạm nghỉ hoặc nghỉ học. — là chưa vào học.';}
       const daySelect=document.getElementById('attDaySelect'),actions=daySelect?.parentElement;
       if(actions&&!document.getElementById('attendanceBulkClear')){
         const mark=actions.querySelector("button[onclick=\"markAllAttendance('C')\"]");
@@ -2583,12 +2597,12 @@ const THEME_KEY='vvn_theme_v6';
     }
     function attendanceRate(s,sessions){
       let absent=0,total=0;
-      for(const date of sessions){const val=attendanceValue(s.id,date.key);if(['C','V','T'].includes(val))total++;if(val==='V')absent++;}
+      for(const date of sessions){if(s.enrollmentDate&&date.key<s.enrollmentDate)continue;const val=attendanceValue(s.id,date.key);if(['C','V','T'].includes(val))total++;if(val==='V')absent++;}
       return total?Math.round(absent/total*100):0;
     }
     function attendanceCellProps(s,sess,today){
-      const val=attendanceValue(s.id,sess.key),status=statusOn(s,sess.key),off=status!=='Đang học',pending=attendanceDrafts.has(attendanceKey(s.id,sess.key));
-      return {text:val||(off?'N':'-'),label:s.name+' - '+sess.dateLabel+': '+(!val&&off?status:attendanceStatusLabel(val))+(pending?' · Chưa xác nhận lưu':''),title:sess.dayLabel+' '+sess.dateLabel+(off?' · '+status:sess.key>today?' · Chưa đến ngày học':' · '+attendanceStatusLabel(val))+(pending?' · Chưa xác nhận lưu':''),disabled:sess.key>today||off,cls:'w-8 h-8 rounded-lg font-extrabold '+attendanceCellClass(val)+(pending?' ring-2 ring-amber-400 ring-offset-1':'')};
+      const val=attendanceValue(s.id,sess.key),beforeEnrollment=!!s.enrollmentDate&&sess.key<s.enrollmentDate,status=beforeEnrollment?'Chưa vào học':statusOn(s,sess.key),off=status!=='Đang học',pending=attendanceDrafts.has(attendanceKey(s.id,sess.key));
+      return {text:val||(beforeEnrollment?'—':off?'N':'-'),label:s.name+' - '+sess.dateLabel+': '+(!val&&off?status:attendanceStatusLabel(val))+(pending?' · Chưa xác nhận lưu':''),title:sess.dayLabel+' '+sess.dateLabel+(off?' · '+status:sess.key>today?' · Chưa đến ngày học':' · '+attendanceStatusLabel(val))+(pending?' · Chưa xác nhận lưu':''),disabled:!!rolePreview||sess.key>today||off,cls:'w-8 h-8 rounded-lg font-extrabold '+attendanceCellClass(val)+(pending?' ring-2 ring-amber-400 ring-offset-1':'')};
     }
     function renderAttendanceTable() {
       configureExcusedAttendanceUI();
@@ -2619,6 +2633,7 @@ const THEME_KEY='vvn_theme_v6';
       for(const id of rates){const el=document.getElementById('att-rate-'+id);if(el){const rate=attendanceRate(byId.get(id),sessions);el.textContent=rate+'%';el.className='px-3 py-2 text-center font-extrabold '+(rate>=50?'text-rose-600':'text-emerald-600');}}
     }
     function stageAttendance(id,day,value){
+      if(rolePreview)return;
       const key=attendanceKey(id,day),base=attendanceConfirmed(id,day),old=attendanceDrafts.get(key);
       // While a write is in flight, even returning to the previous confirmed value is a new intent.
       if(value===base&&!attendanceFlight?.has(key))attendanceDrafts.delete(key);
@@ -2642,6 +2657,7 @@ const THEME_KEY='vvn_theme_v6';
       return proposed;
     }
     async function flushAttendance(){
+      if(rolePreview)return;
       if(!currentSession||!attendanceDrafts.size||attendanceFlight||attendanceRecovering||attendanceError||busy&&!attendanceOwnsBusy)return;
       clearAttendanceTimer();
       const owner=currentSession.id,epoch=attendanceEpoch,batch=new Map(attendanceDrafts);
@@ -2712,6 +2728,7 @@ const THEME_KEY='vvn_theme_v6';
       }
     }
     function cycleAttendance(stuId,dateKey){
+      if(rolePreview)return;
       if(busy&&!attendanceOwnsBusy||attendanceRecovering)return;
       if(!canAttend(appData.students.find(s=>s.id===stuId),dateKey)||dateKey>dateVN()||!getScheduleDatesForMonth(getCurrentMonth(),attendanceSchedule).some(x=>x.key===dateKey))return;
       const cur=attendanceValue(stuId,dateKey);
@@ -2720,6 +2737,7 @@ const THEME_KEY='vvn_theme_v6';
       updateAttendanceSyncUI();scheduleAttendanceSave();
     }
     function markAllAttendance(val){
+      if(rolePreview)return;
       if(busy&&!attendanceOwnsBusy||attendanceRecovering||!['','C','L'].includes(val)||!allowed('admin')&&!allowed('coach'))return;
       const dates=selectedBulkDays('student');
       if(!validBulkDays('student',dates))return showToast('Chọn một hoặc nhiều buổi đã đến hạn trong lịch đang chọn.','warning');
@@ -2742,7 +2760,7 @@ const THEME_KEY='vvn_theme_v6';
       if(!allowed('admin')&&!allowed('coach'))return;
       if(attendanceHasPending())return showToast('Hãy lưu xong điểm danh trước khi xuất Excel.','warning');
       const m=getCurrentMonth(),days=getScheduleDatesForMonth(m,attendanceSchedule);
-      const rows=getFilteredAttendanceStudents().map(st=>{const rec=appData.attendance[m]?.[st.id]||{};return [st.studentCode,st.name,st.clb,...days.map(x=>rec[x.key]||(statusOn(st,x.key)!=='Đang học'?'Nghỉ':'')),days.filter(x=>rec[x.key]==='P').length,getStudentAbsenceRate(st.id,m)];});
+      const rows=getFilteredAttendanceStudents().map(st=>{const rec=appData.attendance[m]?.[st.id]||{};return [st.studentCode,st.name,st.clb,...days.map(x=>rec[x.key]||(st.enrollmentDate&&x.key<st.enrollmentDate?'Chưa vào học':statusOn(st,x.key)!=='Đang học'?'Nghỉ':'')),days.filter(x=>rec[x.key]==='P').length,getStudentAbsenceRate(st.id,m)];});
       downloadExcelTable('diem-danh-'+m+'.xlsx',[['Mã số','Họ tên','Đơn vị',...days.map(x=>x.dateLabel+'/'+m.slice(0,4)),'Số buổi nghỉ có phép','Tỷ lệ vắng (%)'],...rows],{sheetName:'Điểm danh',widths:[15,30,35,...days.map(()=>14),23,17],textCols:[0],centerCols:days.map((_,i)=>i+3),percentCols:[days.length+4],freezeCols:3});
     }
     function onTuitionMonthChange(val) {
@@ -3936,6 +3954,111 @@ const THEME_KEY='vvn_theme_v6';
     }
     function closeStaffReset(){document.getElementById("staffResetModal").classList.add("hidden");}
 
+    // ADMIN: inspect the existing HLV/family views using the server's real
+    // row/field scopes. No impersonation cookie, no target password, no writes.
+    const rolePreviewLabels={coach:'Huấn luyện viên',student:'Môn sinh',parent:'Phụ huynh'};
+    let rolePreviewReturnTab='dashboard';
+    function rolePreviewCandidates(role){
+      if(role==='coach')return appData.coachAccounts.map(a=>({key:a.email,label:(a.name||a.email)+' · '+a.email,detail:(a.clubs||[]).join(', ')}));
+      if(role==='student')return appData.students.map(s=>({key:s.id,label:s.name+' · '+s.studentCode,detail:s.clb+(studentHasAccount(s.id)?'':' · Chưa cấp tài khoản')}));
+      if(role==='parent')return appData.parentAccounts.filter(a=>a.active).map(a=>({key:a.email,label:(a.name||a.email)+' · '+a.email,detail:(a.studentIds||[]).length+' môn sinh liên kết'}));
+      return [];
+    }
+    function renderRolePreviewCandidates(){
+      const role=document.getElementById('adminPreviewRole'),search=document.getElementById('adminPreviewSearch'),select=document.getElementById('adminPreviewTarget'),note=document.getElementById('adminPreviewHelp'),submit=document.getElementById('adminPreviewSubmit');
+      if(!role||!search||!select||!note||!submit)return;
+      const all=rolePreviewCandidates(role.value),q=normalizeVN(search.value).trim(),options=all.filter(x=>!q||normalizeVN(x.label+' '+x.detail).includes(q)),old=select.value;
+      select.innerHTML='<option value="">Chọn '+esc(rolePreviewLabels[role.value]||'tài khoản')+'</option>'+options.map(x=>'<option value="'+esc(x.key)+'">'+esc(x.label+(x.detail?' · '+x.detail:''))+'</option>').join('');
+      select.value=options.some(x=>x.key===old)?old:'';
+      note.textContent=!all.length?(role.value==='student'?'Chưa có hồ sơ môn sinh.':'Chưa có tài khoản '+(rolePreviewLabels[role.value]||'')+' đang hoạt động. Hãy cấp tài khoản trong Cấu hình.'):!options.length?'Không tìm thấy kết quả phù hợp.':options.length+' / '+all.length+' kết quả. '+(role.value==='student'?'Có thể xem cả hồ sơ chưa được cấp tài khoản.':'Chỉ xem tài khoản đang hoạt động.');
+      submit.disabled=!select.value;
+    }
+    function configureRolePreviewUI(){
+      const app=document.getElementById('mainApp'),main=app?.querySelector?.('main');
+      if(!main||document.getElementById('adminPreviewControl'))return;
+      const control=document.createElement('section');control.id='adminPreviewControl';control.className='hidden';
+      control.innerHTML='<div id="adminPreviewLaunch" class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-blue-200 bg-blue-50 dark:bg-slate-800 dark:border-slate-600 mb-3"><div><p class="font-bold text-sm text-vvnBlue dark:text-vvnYellow">Kiểm tra giao diện người dùng</p><p class="text-xs text-slate-600 dark:text-slate-300">Xem theo quyền HLV, môn sinh và phụ huynh.</p></div><button id="adminPreviewOpen" type="button" class="px-3 py-2 rounded-lg bg-vvnBlue text-white font-bold text-xs">Xem giao diện</button></div><div id="adminPreviewBanner" class="hidden flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 dark:bg-amber-900/40 dark:text-amber-100 mb-3" role="status"><div class="min-w-0"><p id="adminPreviewIdentity" class="font-extrabold text-sm break-words"></p><p id="adminPreviewNotice" class="text-xs mt-1"></p></div><button id="adminPreviewExit" type="button" class="px-3 py-2 rounded-lg bg-vvnBlue text-white font-bold text-xs">Về giao diện Admin</button></div>';
+      main.prepend(control);
+      const dialog=document.createElement('dialog');dialog.id='adminPreviewDialog';dialog.className='w-full max-w-lg rounded-2xl p-0 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 shadow-xl border border-slate-200 dark:border-slate-600';
+      dialog.innerHTML='<form id="adminPreviewForm" class="p-5 space-y-4"><div class="flex gap-3 justify-between items-start"><div><h2 class="text-xl font-extrabold text-vvnBlue dark:text-vvnYellow">Xem giao diện theo vai trò</h2><p class="text-sm text-slate-500 dark:text-slate-300 mt-1">Chỉ xem, không đăng nhập thay và không thay đổi dữ liệu.</p></div><button id="adminPreviewClose" type="button" aria-label="Đóng" class="text-xl px-2">×</button></div><label class="block text-sm font-bold">Vai trò<select id="adminPreviewRole" class="mt-1 w-full p-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"><option value="coach">Huấn luyện viên</option><option value="student">Môn sinh</option><option value="parent">Phụ huynh</option></select></label><label class="block text-sm font-bold">Tìm theo tên, mã, số điện thoại hoặc CLB<input id="adminPreviewSearch" type="search" autocomplete="off" placeholder="Nhập từ khóa" class="mt-1 w-full p-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"></label><label class="block text-sm font-bold">Chọn đối tượng<select id="adminPreviewTarget" required class="mt-1 w-full p-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"></select></label><p id="adminPreviewHelp" class="text-xs text-slate-500 dark:text-slate-300"></p><p id="adminPreviewError" class="hidden text-sm font-bold text-rose-600" role="alert"></p><div class="flex justify-end gap-2"><button id="adminPreviewCancel" type="button" class="px-3 py-2 rounded-lg bg-slate-100 text-slate-700 font-bold text-sm">Hủy</button><button id="adminPreviewSubmit" type="submit" disabled class="px-4 py-2 rounded-lg bg-vvnBlue text-vvnYellow font-bold text-sm disabled:opacity-40">Mở giao diện</button></div></form>';
+      document.body.append(dialog);
+      document.getElementById('adminPreviewOpen').onclick=openRolePreviewDialog;
+      document.getElementById('adminPreviewExit').onclick=exitRolePreview;
+      document.getElementById('adminPreviewClose').onclick=document.getElementById('adminPreviewCancel').onclick=()=>{if(!busy)dialog.close();};
+      dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+      document.getElementById('adminPreviewRole').onchange=()=>{document.getElementById('adminPreviewSearch').value='';document.getElementById('adminPreviewTarget').value='';renderRolePreviewCandidates();};
+      document.getElementById('adminPreviewSearch').oninput=renderRolePreviewCandidates;
+      document.getElementById('adminPreviewTarget').onchange=e=>{document.getElementById('adminPreviewSubmit').disabled=!e.target.value;};
+      document.getElementById('adminPreviewForm').onsubmit=startRolePreview;
+      const style=document.createElement('style');style.id='adminPreviewStyles';style.textContent=
+        '#adminPreviewDialog::backdrop{background:#071d35a6}#mainApp[data-role-preview="true"] #attDaySelect,#mainApp[data-role-preview="true"] #studentBulkDates,#mainApp[data-role-preview="true"] button[onclick^="markAllAttendance"],#mainApp[data-role-preview="true"] #attendanceBulkClear,#mainApp[data-role-preview="true"] #attendanceSyncSave,#mainApp[data-role-preview="true"] #attendanceSyncDiscard,#mainApp[data-role-preview="true"] #attendanceSyncStatus+p{display:none!important}#mainApp[data-role-preview="true"] #attendanceTableBody button:disabled{opacity:1;cursor:default}#mainApp[data-role-preview="true"] #studentPortalCard button:disabled{opacity:.55;cursor:not-allowed}';
+      document.head.append(style);
+      syncRolePreviewUI();
+    }
+    function syncRolePreviewUI(){
+      const app=document.getElementById('mainApp'),control=document.getElementById('adminPreviewControl');
+      if(!app||!control)return;
+      const visible=!!rolePreview||allowed('admin')&&!currentSession?.mustChange;
+      control.classList.toggle('hidden',!visible);
+      app.dataset.rolePreview=rolePreview?'true':'false';
+      document.getElementById('adminPreviewLaunch').classList.toggle('hidden',!!rolePreview);
+      document.getElementById('adminPreviewBanner').classList.toggle('hidden',!rolePreview);
+      const logoutButton=app.querySelector('button[onclick="logout()"]');
+      if(logoutButton){logoutButton.title=rolePreview?'Về giao diện Admin':'Đăng xuất';logoutButton.setAttribute('aria-label',logoutButton.title);}
+      const badge=document.getElementById('headerRoleBadge');
+      if(rolePreview){
+        document.getElementById('adminPreviewIdentity').textContent='ĐANG XEM TRƯỚC · '+rolePreviewLabels[rolePreview.role]+' · '+(currentSession?.name||'');
+        document.getElementById('adminPreviewNotice').textContent='Chỉ đọc. Không thể chỉnh sửa hoặc đổi mật khẩu.'+(rolePreview.mustChange?' Tài khoản thực tế cần đổi mật khẩu tạm trước khi truy cập.':rolePreview.role==='student'&&!rolePreview.accountActive?' Hồ sơ chưa có tài khoản hoạt động.':'');
+        if(badge)badge.textContent='Xem: '+rolePreviewLabels[rolePreview.role];
+        const status=document.getElementById('attendanceSyncStatus');if(status)status.textContent='Chế độ xem trước · không ghi dữ liệu';
+      }else{
+        const status=document.getElementById('attendanceSyncStatus');if(status)status.textContent='Đã đồng bộ điểm danh';
+      }
+    }
+    function openRolePreviewDialog(){
+      if(!allowed('admin')||currentSession.mustChange||busy||attendanceHasPending()||rolePreview)return;
+      const d=document.getElementById('adminPreviewDialog');if(!d)return;
+      document.getElementById('adminPreviewSearch').value='';
+      document.getElementById('adminPreviewTarget').value='';
+      document.getElementById('adminPreviewError').classList.add('hidden');
+      renderRolePreviewCandidates();d.showModal();
+    }
+    async function startRolePreview(e){
+      e?.preventDefault?.();
+      if(!allowed('admin')||currentSession.mustChange||busy||attendanceHasPending()||rolePreview)return;
+      const role=document.getElementById('adminPreviewRole').value,target=document.getElementById('adminPreviewTarget').value;
+      if(!rolePreviewCandidates(role).some(x=>x.key===target))return;
+      const dialog=document.getElementById('adminPreviewDialog'),form=document.getElementById('adminPreviewForm'),error=document.getElementById('adminPreviewError');
+      const owner=currentSession.id;
+      rolePreviewReturnTab=document.querySelector('.nav-tab-btn[aria-current="page"]')?.dataset.tab||'dashboard';
+      setBusy(true);form.inert=true;error.classList.add('hidden');
+      try{
+        const result=await requestApi('admin_preview',{role,target,operation:'open'});
+        if(currentSession?.id!==owner)return;
+        if(!result.preview||result.session?.role!==role||result.preview.target!==target||!result.data)throw Error('Máy chủ chưa hỗ trợ bản xem trước này. Kiểm tra phiên bản triển khai.');
+        rolePreview=result.preview;portalChildId='';theoryRequest++;setBulkDays('student',[]);
+        dialog.close();acceptSnapshot(result);renderLogos();enterApp();
+      }catch(err){
+        if(err.status===401)clearLocalSession();
+        else if(rolePreview){showToast('Không thể hiển thị đầy đủ. Hãy quay về Admin hoặc tải lại trang.','error');syncRolePreviewUI();}
+        else{error.textContent=err.message;error.classList.remove('hidden');}
+      }finally{form.inert=false;setBusy(false);}
+    }
+    async function exitRolePreview(){
+      if(!rolePreview||busy)return;
+      setBusy(true);
+      try{
+        // Fetch the authenticated admin again, rather than restoring a stale
+        // mutable copy. The browser's cookie has always remained the admin's.
+        const result=await requestApi('me');
+        if(result.session?.role!=='admin')throw Error('Phiên Admin không còn hợp lệ. Hãy tải lại trang.');
+        rolePreview=null;portalChildId='';theoryRequest++;setBulkDays('student',[]);
+        acceptSnapshot(result);renderLogos();enterApp();
+        if(rolePreviewReturnTab!=='dashboard')switchMainTab(rolePreviewReturnTab);
+      }catch(err){if(err.status===401)clearLocalSession();else showToast(err.message+' Có thể tải lại trang để trở về Admin.','error');}
+      finally{setBusy(false);}
+    }
+
     window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
     window.addEventListener('DOMContentLoaded',async()=>{
       try{if(localStorage.getItem(THEME_KEY)==='dark')document.documentElement.classList.add('dark');}catch{}
@@ -3961,6 +4084,7 @@ const THEME_KEY='vvn_theme_v6';
         showToast('Chưa thể mở mục Lý thuyết. Các chức năng đăng nhập vẫn hoạt động.','warning');
       }
       try{configureV7UI();}catch(e){console.error('Vovinam: V7 presentation unavailable',e);}
+      try{configureRolePreviewUI();}catch(e){console.error('Vovinam: role preview unavailable',e);}
       try{
         const result=await api('me');showSession(result);
       }catch(e){

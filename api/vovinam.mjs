@@ -148,6 +148,41 @@ export async function handle(req){
       });return json(200,result.v,sessionCookie(result.t,req));
     }
     if(actor.must_change)fail(403,'Hãy đổi mật khẩu tạm trước khi sử dụng.');
+    // Preview the actual role-scoped data without issuing a target session or
+    // changing the administrator's cookie. Only these read operations exist.
+    if(action==='admin_preview'){
+      requireRole(actor,'admin');
+      const {role,target,operation}=b;
+      if(!['coach','student','parent'].includes(role)||typeof target!=='string'||!target||target.length>150||
+         !['open','refresh','theory_list','theory_download'].includes(operation))fail(400,'Yêu cầu xem giao diện không hợp lệ.');
+      if(operation.startsWith('theory_')&&role==='coach')fail(403,'HLV không có quyền xem kho tài liệu.');
+      const response=await transaction(async c=>{
+        const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change)fail(403,'Hãy đổi mật khẩu trước khi tiếp tục.');
+        const state=await findState(c);
+        let targetAccount,st;
+        if(role==='student'){
+          st=state.data.students.find(s=>s.id===target);
+          if(!st)fail(404,'Môn sinh không còn tồn tại.');
+          // A pupil need not already have a login. Only the read scope is simulated.
+          targetAccount=(await c.query("select id,login,display_name,role,student_id,clubs,active,must_change from vovinam.accounts where role='student' and student_id=$1",[st.id])).rows[0];
+          if(!targetAccount)targetAccount={id:'preview-student-'+st.id,role:'student',student_id:st.id,login:st.studentCode,display_name:st.name,clubs:[],active:false,must_change:false};
+        }else{
+          targetAccount=(await c.query("select id,login,display_name,role,student_id,clubs,active,must_change,parent_student_ids from vovinam.accounts where role=$1 and login=$2 and active=true",[role,role==='parent'?parentPhone(target):loginName(target)])).rows[0];
+          if(!targetAccount)fail(404,'Tài khoản đã bị khóa hoặc không tồn tại.');
+        }
+        const targetRole={...targetAccount,must_change:false};
+        if(operation==='theory_list'||operation==='theory_download'){
+          // Use the same belt/parent authorization as real users, not admin access.
+          return theoryAction(c,targetRole,{action:operation,studentId:b.studentId,fileId:b.fileId,index:b.index},{findState:async()=>state,audit});
+        }
+        if(operation==='open')await audit(c,a,'role_preview:'+role+':'+(st?.id||targetAccount.id),state.revision);
+        return {session:publicAccount(targetRole,st),revision:state.revision,data:scopedState(state.data,targetRole),preview:{
+          role,target,accountActive:targetAccount.active===true,mustChange:targetAccount.must_change===true
+        }};
+      });
+      return json(200,response);
+    }
+
     if(typeof action==='string'&&action.startsWith('theory_')){
       const result=await transaction(async c=>{
         const a=await lookup(req,c,true);

@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {getPool,transaction} from '../server/db.mjs';
 import {theoryAction} from '../server/theory.mjs';
-import {AppError,loginName,birthDatePassword,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach,replaceStudentDataset,resetStudentRecords,mergeStudentWorkbook} from '../server/domain.mjs';
+import {AppError,loginName,birthDatePassword,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach,replaceStudentDataset,resetStudentRecords,mergeStudentWorkbook,dateVN,studentStatusOn} from '../server/domain.mjs';
 import {sha,token,hashPassword,verifyPassword,passwordOK,equalSecret,cookieValue,sessionCookie} from '../server/security.mjs';
 const fail=(status,msg)=>{throw new AppError(status,msg);};
 const json=(status,body,cookie)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff',...(cookie?{'Set-Cookie':cookie}:{})}});
@@ -238,7 +238,8 @@ export async function handle(req){
       });return json(200,response);
     }
     // Explicit admin-only deletion, with one locked revision for all selected IDs.
-    // No profile with attendance or tuition history can be deleted.
+    // A retired pupil may be deleted after all attendance/tuition records are cleared.
+    // Historical status changes alone do not block retired pupils; protect future schedules.
     if(action==='student_delete'||action==='students_delete'){
       requireRole(actor,'admin');
       const bulk=action==='students_delete';
@@ -251,15 +252,20 @@ export async function handle(req){
         if(!old||b.revision!==old.revision)fail(409,'Dữ liệu đã thay đổi trên thiết bị khác. Tải lại trước khi xóa.');
         const selected=old.data.students.filter(s=>targets.has(s.id));
         if(selected.length!==ids.length)fail(404,'Không tìm thấy một hoặc nhiều môn sinh.');
-        const protectedIds=new Set();
+        const protectedRecords=new Set();
         for(const rows of Object.values(old.data.attendance||{}))
           for(const [id,days] of Object.entries(rows||{}))
-            if(targets.has(id)&&Object.values(days||{}).some(Boolean))protectedIds.add(id);
+            if(targets.has(id)&&Object.values(days||{}).some(Boolean))protectedRecords.add(id);
         for(const rows of Object.values(old.data.tuition||{}))
           for(const id of Object.keys(rows||{}))
-            if(targets.has(id))protectedIds.add(id);
-        for(const s of selected)if(s.statusHistory?.length)protectedIds.add(s.id);
-        if(protectedIds.size)fail(409,'Có môn sinh đã có lịch sử trạng thái, điểm danh hoặc học phí nên chưa xóa hồ sơ nào. Hãy chuyển sang Nghỉ học để bảo toàn lịch sử.');
+            if(targets.has(id))protectedRecords.add(id);
+        if(protectedRecords.size)fail(409,'Còn dữ liệu điểm danh hoặc học phí ở một hoặc nhiều tháng. Chưa xóa hồ sơ nào. Nếu chắc chắn cần xóa, hãy sao lưu và Reset cá nhân > Toàn bộ thời gian, chọn Điểm danh và Học phí.');
+        const today=dateVN();
+        // Preserve the existing ability to delete a new/unused profile. Once a
+        // profile has status history, require effective retirement and no
+        // scheduled future transition, but allow deletion of that history.
+        if(selected.some(s=>s.statusHistory?.length&&(studentStatusOn(s,today)!=='Nghỉ học'||s.statusHistory.some(e=>e.date>today))))
+          fail(409,'Có môn sinh có lịch sử trạng thái nhưng chưa Nghỉ học có hiệu lực hoặc còn lịch thay đổi trong tương lai. Chưa xóa hồ sơ nào. Hãy cập nhật trạng thái Nghỉ học trước.');
         const data=structuredClone(old.data);
         data.students=data.students.filter(s=>!targets.has(s.id));
         // Remove only empty attendance placeholders; retain audit-referenced accounts.

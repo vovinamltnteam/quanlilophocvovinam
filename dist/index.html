@@ -1,15 +1,9 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <link rel="icon" type="image/png" href="/logo-vovinam.png">
-  
-<meta property="og:type" content="website">
-<meta property="og:title" content="VOVINAM">
-<meta property="og:description" content="">
-<meta property="og:image" content="https://quanlilophocvovinam-git-production-v6-vovinamltnteam-6459.vercel.app/logo-vovinam.png">
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vovinam Manager | Quản lý môn sinh</title>
+  <title>Vovinam Manager | V9 PRO</title>
   <meta name="description" content="Cổng quản lý môn sinh, điểm danh và học phí Vovinam.">
   <link rel="stylesheet" href="./styles.css">
   <script src="./vendor/tailwind.min.js"></script>
@@ -216,7 +210,7 @@
           <div class="flex justify-between items-center gap-2"><p id="studentCount" class="text-sm text-slate-500"></p><div class="flex gap-1"><button id="btnViewTable" onclick="setStudentViewMode('table')" class="px-3 py-2 rounded-xl bg-vvnBlueLight text-white text-xs font-bold">Bảng</button><button id="btnViewGrid" onclick="setStudentViewMode('grid')" class="px-3 py-2 rounded-xl bg-slate-200 text-slate-700 text-xs font-bold">Thẻ</button></div></div><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100 dark:border-slate-700">
             <div class="relative">
               <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
-              <input id="searchStudentInput" oninput="renderStudents()" type="text" placeholder="Tìm tên, SĐT, CCCD, địa chỉ..."
+              <input id="searchStudentInput" oninput="renderStudents()" type="text" placeholder="Tìm tên, mã số, SĐT, địa chỉ..."
                 class="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs sm:text-sm outline-none focus:ring-2 focus:ring-vvnBlueLight" />
             </div>
             <select id="stuBeltFilter" onchange="renderStudents()"
@@ -242,7 +236,7 @@
               <tr class="bg-vvnBlue text-white text-[11px] uppercase tracking-wider">
                 <th class="px-4 py-3.5 text-center w-14">STT</th>
                 <th class="px-4 py-3.5">Họ tên / Ngày sinh</th>
-                <th class="px-4 py-3.5">CCCD & Liên hệ</th>
+                <th class="px-4 py-3.5">Liên hệ</th>
                 <th class="px-4 py-3.5">CLB / Cấp đai</th>
                 <th class="px-4 py-3.5 text-right">Học phí / Miễn giảm</th>
                 <th class="px-4 py-3.5 text-center">Trạng thái</th>
@@ -531,7 +525,7 @@
 
     <!-- FOOTER -->
     <footer class="bg-vvnBlue text-blue-200 text-center py-4 text-xs border-t-2 border-vvnYellow mt-8">
-     © 2026 Vovinam Manager | Phát triển bởi Thạc sĩ Lâm Thành Nhân
+      Vovinam Manager · Hệ thống quản lý môn sinh
     </footer>
   </div>
 
@@ -567,10 +561,6 @@
           <div>
             <label class="block text-xs font-bold mb-1">SĐT liên hệ</label>
             <input id="stuPhone" type="tel" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold mb-1">Số CCCD</label>
-            <input id="stuCccd" type="text" placeholder="Số CCCD (nếu cần)" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1">

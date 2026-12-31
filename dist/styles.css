@@ -41,7 +41,6 @@ html.dark body{background:#101b2e!important;color:#edf2fa}
 #tab-dashboard .grid>div h3{font-size:16px}
 #studentsGridWrap article{transition:transform .2s,box-shadow .2s}
 #studentsGridWrap article:hover{transform:translateY(-2px);box-shadow:0 7px 15px #1e365916}
-.avatar{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:#e4edfb;color:#1e4880;font-size:20px;font-weight:800}
 #studentsTableWrap table{min-width:850px}
 table th{font-size:12px!important;letter-spacing:.2px}
 table td{font-size:13px!important}

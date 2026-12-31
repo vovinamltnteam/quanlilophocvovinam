@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {AppError,normalizeState,dateVN,studentStatusOn} from './domain.mjs';
+import {AppError,normalizeState,dateVN,studentStatusOn,withoutCccd} from './domain.mjs';
 const fail=(msg,status=409)=>{throw new AppError(status,msg);};
 export const enabled=state=>state?.data?.v8Enabled===true;
 export const locks=state=>Array.isArray(state?.data?.lockedMonths)?state.data.lockedMonths:[];
@@ -54,7 +54,7 @@ async function archiveRemoved(c,old,data){
   for(const s of old.data.students.filter(s=>!keep.has(s.id))){
     const extract=src=>Object.fromEntries(Object.entries(src||{}).filter(([,rows])=>Object.hasOwn(rows,s.id)).map(([month,rows])=>[month,rows[s.id]]));
     await c.query(`insert into vovinam.v8_trash(student_id,profile,attendance,tuition) values($1,$2::jsonb,$3::jsonb,$4::jsonb)
-      on conflict(student_id) do update set profile=excluded.profile,attendance=excluded.attendance,tuition=excluded.tuition,deleted_at=now()`,[s.id,JSON.stringify(s),JSON.stringify(extract(old.data.attendance)),JSON.stringify(extract(old.data.tuition))]);
+      on conflict(student_id) do update set profile=excluded.profile,attendance=excluded.attendance,tuition=excluded.tuition,deleted_at=now()`,[s.id,JSON.stringify(withoutCccd({students:[s]}).students[0]),JSON.stringify(extract(old.data.attendance)),JSON.stringify(extract(old.data.tuition))]);
   }
 }
 export async function checkWrite(c,old,data){
@@ -63,6 +63,7 @@ export async function checkWrite(c,old,data){
   await validateCodes(c,data);
 }
 export async function persistState(c,old,data,{backup='',lockList=null,light=false}={}){
+  data=withoutCccd(data);
   if(enabled(old)){
     guardMonths(old,data);
     if(!light){

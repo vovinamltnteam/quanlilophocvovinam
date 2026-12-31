@@ -131,7 +131,7 @@ export function normalizeState(raw) {
   raw=obj(raw);
   const students=arr(raw.students,10000).map(s=>{
     obj(s);
-    const st={id:safeKey(s.id),studentCode:clean(s.studentCode,80,true),name:clean(s.name,160,true),dob:optionalDate(s.dob),enrollmentDate:optionalDate(s.enrollmentDate),birthYear:clean(s.birthYear,4),gender:clean(s.gender,30),phone:clean(s.phone,30),personalPhone:clean(s.personalPhone,30),cccd:clean(s.cccd,30),zaloPhone:clean(s.zaloPhone,200),address:clean(s.address,500),clb:clean(s.clb,150,true),belt:clean(s.belt,80,true),baseFee:num(s.baseFee),discount:num(s.discount),examBatch:clean(s.examBatch,120),beltDate:optionalDate(s.beltDate),status:clean(s.status,30,true),statusHistory:normalizeStatusHistory(s.statusHistory)};
+    const st={id:safeKey(s.id),studentCode:clean(s.studentCode,80,true),name:clean(s.name,160,true),dob:optionalDate(s.dob),enrollmentDate:optionalDate(s.enrollmentDate),birthYear:clean(s.birthYear,4),gender:clean(s.gender,30),phone:clean(s.phone,30),personalPhone:clean(s.personalPhone,30),zaloPhone:clean(s.zaloPhone,200),address:clean(s.address,500),clb:clean(s.clb,150,true),belt:clean(s.belt,80,true),baseFee:num(s.baseFee),discount:num(s.discount),examBatch:clean(s.examBatch,120),beltDate:optionalDate(s.beltDate),status:clean(s.status,30,true),statusHistory:normalizeStatusHistory(s.statusHistory)};
     loginName(st.studentCode);if(st.enrollmentDate&&st.enrollmentDate>dateVN())fail('Ngày vào học không được sau ngày hiện tại.');if(st.birthYear&&(!/^(19|20)\d{2}$/.test(st.birthYear)||st.birthYear>dateVN().slice(0,4)||st.dob))fail('Năm sinh không hợp lệ.');if(!['Đang học','Nghỉ học'].includes(st.status)||st.discount>st.baseFee||st.dob&&st.dob>dateVN()||st.beltDate&&st.beltDate>dateVN())fail('Hồ sơ môn sinh hoặc mức phí không hợp lệ.');return st;
   });
   unique(students,'id');unique(students,'studentCode');const ids=new Set(students.map(s=>s.id));
@@ -199,10 +199,14 @@ export function coachAttendanceSummary(payroll,clubs){
   }
   return result;
 }
+// Never return or persist the retired identity-number field.
+export function withoutCccd(data){
+  return {...data,students:data.students.map(({cccd,...student})=>student)};
+}
 export function scopedState(data,actor,accounts=[]){
   if(actor.role==='admin'){
     const safe=(role)=>accounts.filter(a=>a.active&&a.role===role).map(a=>({email:a.login,name:a.display_name,clubs:a.clubs||[],studentId:a.student_id}));
-    return {...data,adminAccounts:safe('admin'),coachAccounts:safe('coach'),studentAccounts:safe('student').map(a=>({studentId:a.studentId})),parentAccounts:accounts.filter(a=>a.role==='parent').map(a=>({email:a.login,name:a.display_name,active:a.active,studentIds:a.parent_student_ids||[]}))};
+    return {...withoutCccd(data),adminAccounts:safe('admin'),coachAccounts:safe('coach'),studentAccounts:safe('student').map(a=>({studentId:a.studentId})),parentAccounts:accounts.filter(a=>a.role==='parent').map(a=>({email:a.login,name:a.display_name,active:a.active,studentIds:a.parent_student_ids||[]}))};
   }
   const isCoach=actor.role==='coach';
   const selected=data.students.filter(s=>isCoach?(actor.clubs||[]).includes(s.clb):actor.role==='parent'?parentCanView(actor,s):actor.role==='student'&&s.id===actor.student_id);
@@ -346,7 +350,7 @@ export function resetStudentRecords(old,studentId,scope,kinds){
 
 // A sparse import keyed only by the issued public code (case-insensitive).
 // Never accept an internal ID, credentials, or arbitrary state from the file.
-const IMPORT_PROFILE_FIELDS=new Set(['name','dob','birthYear','enrollmentDate','gender','phone','personalPhone','cccd','zaloPhone','address','clb','belt','baseFee','discount','examBatch','beltDate','status']);
+const IMPORT_PROFILE_FIELDS=new Set(['name','dob','birthYear','enrollmentDate','gender','phone','personalPhone','zaloPhone','address','clb','belt','baseFee','discount','examBatch','beltDate','status']);
 const IMPORT_FEE_FIELDS=new Set(['studentCode','month','baseFee','discount','received','paidAt','paid']);
 const importSame=(a,b,keys)=>keys.every(k=>(a?.[k]??'')===(b?.[k]??''));
 export function mergeStudentWorkbook(old,profileRows,feeRows,newId){

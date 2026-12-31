@@ -62,7 +62,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 @media(min-width:1000px){
   #mainApp:not([data-role="student"]) #mainNav{position:fixed;left:0;top:72px;bottom:0;width:226px;overflow:auto;border-top:1px solid #ffffff14;box-shadow:1px 0 0 #12294711;padding:20px 12px}
   #mainApp:not([data-role="student"]) .nav-inner{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:0!important}
-  #mainApp:not([data-role="student"]) .nav-inner:before{content:"ĐIỀU HƯỚNG";color:#92abc6;font-size:10px;font-weight:700;letter-spacing:1.2px;margin:0 12px 7px}
+  #mainApp:not([data-role="student"]) .nav-inner:before{content:"ÄIá»€U HÆ¯á»NG";color:#92abc6;font-size:10px;font-weight:700;letter-spacing:1.2px;margin:0 12px 7px}
   #mainApp:not([data-role="student"]) .nav-tab-btn{width:100%;justify-content:flex-start;padding:12px}
   #mainApp:not([data-role="student"]) main{width:calc(100% - 226px);margin-left:226px;margin-right:0;padding-left:30px;padding-right:30px}
   #mainApp:not([data-role="student"]) footer{margin-left:226px}

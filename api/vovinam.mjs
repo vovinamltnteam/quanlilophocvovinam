@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {getPool,transaction} from '../server/db.mjs';
 import * as V8 from '../server/stability.mjs';
+import {v9Action} from '../server/v9-pro.mjs';
 import {theoryAction} from '../server/theory.mjs';
 import {AppError,loginName,birthDatePassword,normalizePhone,parentCanView,publicAccount,scopedState,applyAdmin,mergeCoach,replaceStudentDataset,resetStudentRecords,mergeStudentWorkbook,dateVN,studentStatusOn,normalizeState} from '../server/domain.mjs';
 import {sha,token,hashPassword,verifyPassword,passwordOK,equalSecret,cookieValue,sessionCookie} from '../server/security.mjs';
@@ -155,7 +156,7 @@ export async function handle(req){
       requireRole(actor,'admin');
       const {role,target,operation}=b;
       if(!['coach','student','parent'].includes(role)||typeof target!=='string'||!target||target.length>150||
-         !['open','refresh','theory_list','theory_download'].includes(operation))fail(400,'Yêu cầu xem giao diện không hợp lệ.');
+         !['open','refresh','theory_list','theory_download','v9_status','v9_list'].includes(operation))fail(400,'Yêu cầu xem giao diện không hợp lệ.');
       if(operation.startsWith('theory_')&&role==='coach')fail(403,'HLV không có quyền xem kho tài liệu.');
       const response=await transaction(async c=>{
         const a=await lookup(req,c,true);requireRole(a,'admin');if(a.must_change)fail(403,'Hãy đổi mật khẩu trước khi tiếp tục.');
@@ -176,6 +177,7 @@ export async function handle(req){
           // Use the same belt/parent authorization as real users, not admin access.
           return theoryAction(c,targetRole,{action:operation,studentId:b.studentId,fileId:b.fileId,index:b.index},{findState:async()=>state,audit});
         }
+        if(operation.startsWith('v9_'))return v9Action(c,targetRole,{...b,action:operation},{findState:async()=>state,audit});
         if(operation==='open')await audit(c,a,'role_preview:'+role+':'+(st?.id||targetAccount.id),state.revision);
         return {session:publicAccount(targetRole,st),revision:state.revision,data:scopedState(state.data,targetRole),preview:{
           role,target,accountActive:targetAccount.active===true,mustChange:targetAccount.must_change===true
@@ -190,6 +192,9 @@ export async function handle(req){
         return theoryAction(c,a,b,{findState,audit});
       });
       return json(200,result);
+    }
+    if(typeof action==='string'&&action.startsWith('v9_')){
+      return json(200,await transaction(async c=>{const a=await lookup(req,c,true);if(a.must_change)fail(403,'Hãy đổi mật khẩu.');return v9Action(c,a,b,{findState,audit});}));
     }
     // V8 operations use the same state-row lock as the existing mutations.
     if(action==='attendance_patch'){

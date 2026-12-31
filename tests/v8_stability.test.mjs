@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {PGlite} from '@electric-sql/pglite';
+import {useTestPool} from '../server/db.mjs';
+import {handle} from '../api/vovinam.mjs';
+import {dateVN} from '../server/domain.mjs';
+const origin='http://localhost:8080';
+const pupil=(id,extra={})=>({id,studentCode:'VVN-'+id,name:'Test '+id,clb:'A',belt:'Lam đai',status:'Đang học',baseFee:300000,discount:0,...extra});
+test('V8 migration and authorization: immutable codes, archives, rollback, month locks, patch scope, session revocation',async()=>{
+ process.env.NODE_ENV='test';process.env.ADMIN_SETUP_TOKEN='v8-local-test-token-abcdefghijklmnopqrstuvwxyz';
+ const db=new PGlite();const password='AdminTest123456';
+ try{
+  await db.exec('create role anon;create role authenticated;');
+  for(const n of ['001_init.sql','002_parent_accounts.sql','003_theory_files.sql','004_theory_multiple_belts.sql'])await db.exec(fs.readFileSync(new URL('../sql/'+n,import.meta.url),'utf8'));
+  useTestPool({query:(...x)=>db.query(...x),connect:async()=>({query:(...x)=>db.query(...x),release(){}})});
+  async function api(action,params={},cookie='',status=200){
+   const res=await handle(new Request(origin+'/api/vovinam',{method:'POST',headers:{'content-type':'application/json',origin,cookie,'x-vercel-forwarded-for':'192.0.2.91'},body:JSON.stringify({action,...params})}));
+   const result=await res.json();assert.equal(res.status,status,action+': '+JSON.stringify(result).slice(0,320));return {...result,cookie:res.headers.get('set-cookie')?.split(';')[0]||cookie};
+  }
+  let a=await api('setup',{setupToken:process.env.ADMIN_SETUP_TOKEN,username:'v8admin',name:'Admin',password});
+  const cookie=a.cookie,day=dateVN(),month=day.slice(0,7);
+  const pupils=[pupil('001'),pupil('002',{clb:'B'})];
+  a=await api('save',{revision:a.revision,data:{...a.data,students:pupils,attendance:{[month]:{'001':{[day]:'C'}}},tuition:{[month]:{'001':{paid:true,paidAt:day,baseFee:300000,discount:0,amount:300000}}}}},cookie);
+  const migration=fs.readFileSync(new URL('../sql/005_v8_stability.sql',import.meta.url),'utf8');
+  await db.exec(migration);await db.exec(migration);
+  a=await api('me',{},cookie);
+  await assert.rejects(db.query("update vovinam.state set data=data-'v8Enabled' where id=1"),/V8 state writes/);
+  assert.deepEqual(a.v8.reservedCodes,['VVN-001','VVN-002']);assert.equal(a.data.tuition[month]['001'].paid,true);
+  let next=structuredClone(a.data);next.students[0].studentCode='VVN-999';await api('save',{revision:a.revision,data:next},cookie,409);
+  await api('student_delete',{revision:a.revision,studentId:'001'},cookie,400);
+  a=await api('v8_month_lock',{revision:a.revision,month,locked:true,confirmed:true},cookie);
+  assert.deepEqual(a.v8.lockedMonths,[month]);
+  await api('attendance_patch',{revision:a.revision,edits:[{id:'001',day,value:'V'}]},cookie,409);
+  await api('student_delete',{revision:a.revision,studentId:'001',confirmed:true},cookie,409);
+  next=structuredClone(a.data);next.tuition[month]['001'].paidAt='2026-01-01';await api('save',{revision:a.revision,data:next},cookie,409);
+  await api('v8_month_lock',{revision:a.revision,month,locked:false,confirmed:true,password:'incorrect'},cookie,403);
+  a=await api('v8_month_lock',{revision:a.revision,month,locked:false,confirmed:true,password},cookie);
+  const prior=a.revision;
+  const r=await api('attendance_patch',{revision:prior,edits:[{id:'001',day,value:'T'}]},cookie);
+  assert.deepEqual(Object.keys(r).sort(),['cookie','revision']);assert.equal(r.revision,prior+1);
+  await api('attendance_patch',{revision:prior,edits:[{id:'001',day,value:'C'}]},cookie,409);
+  a=await api('me',{},cookie);assert.equal(a.data.attendance[month]['001'][day],'T');
+  const cp=await api('v8_checkpoint',{revision:a.revision},cookie);
+  const checkpoint=cp.backups[0].id;
+  a=await api('student_delete',{revision:a.revision,studentId:'001',confirmed:true},cookie);
+  assert.equal(a.data.students.length,1);assert.equal(a.data.tuition[month]['001'],undefined);
+  let list=await api('v8_list',{},cookie);assert.equal(list.trash[0].code,'VVN-001');assert.ok(list.backups.length>=2);
+  next=structuredClone(a.data);next.students.push(pupil('new',{studentCode:'VVN-001'}));await api('save',{revision:a.revision,data:next},cookie,409);
+  await api('students_upsert_preview',{revision:a.revision,profiles:[{studentCode:'VVN-001',fields:{name:'New'}}],fees:[]},cookie,409);
+  a=await api('v8_trash_restore',{revision:a.revision,studentId:'001',confirmed:true},cookie);
+  assert.equal(a.data.tuition[month]['001'].paid,true);assert.equal(a.data.attendance[month]['001'][day],'T');assert.equal((await api('v8_list',{},cookie)).trash.length,0);
+  next=structuredClone(a.data);next.students.find(s=>s.id==='001').name='Changed';a=await api('save',{revision:a.revision,data:next},cookie);
+  await api('v8_restore',{revision:a.revision,backupId:checkpoint,confirmation:'KHOI PHUC',password:'wrong'},cookie,403);
+  a=await api('v8_restore',{revision:a.revision,backupId:checkpoint,confirmation:'KHOI PHUC',password},cookie);
+  assert.equal(a.data.students.find(s=>s.id==='001').name,'Test 001');
+  next=structuredClone(a.data);next.students.find(s=>s.id==='001').name='From JSON';
+  a=await api('v8_restore_file',{revision:a.revision,data:next,confirmation:'KHOI PHUC',password},cookie);
+  assert.equal(a.data.students.find(s=>s.id==='001').name,'From JSON');
+  a=await api('account_create',{role:'coach',username:'hlv',name:'Coach',clubs:['A'],password:'CoachTemp123456'},cookie);
+  let coach=await api('login',{role:'coach',username:'hlv',password:'CoachTemp123456'});
+  coach=await api('password',{oldPassword:'CoachTemp123456',newPassword:'CoachChanged1234'},coach.cookie);
+  assert.equal(coach.v8.reservedCodes,undefined);await api('v8_list',{},coach.cookie,403);
+  await api('attendance_patch',{revision:coach.revision,edits:[{id:'002',day,value:'V'}]},coach.cookie,403);
+  await api('attendance_patch',{revision:coach.revision,edits:[{id:'001',day,value:'P'}]},coach.cookie);
+  a=await api('me',{},cookie);assert.equal(a.data.attendance[month]['001'][day],'P');
+  const second=await api('login',{role:'admin',username:'v8admin',password});
+  await api('sessions_revoke_others',{},cookie);await api('me',{},second.cookie,401);await api('me',{},cookie);
+  // Replacement retains prior active identity for a matching code; retired codes remain reserved.
+  a=await api('students_reset',{revision:a.revision,backupRevision:a.revision,backupConfirmed:true,confirmation:'RESET MON SINH',password,mode:'replace',students:[pupil('001')],fees:[]},cookie);
+  assert.equal(a.data.students[0].id,'001');assert.ok(a.v8.reservedCodes.includes('VVN-002'));
+  assert.equal((await api('v8_list',{},cookie)).trash[0].code,'VVN-002');
+  assert.ok((await api('audit',{},cookie)).rows.some(x=>x.event==='attendance_patch:1'));
+ }finally{await db.close();delete process.env.ADMIN_SETUP_TOKEN;}
+});
+test('V8 browser chooses monotonic codes, respects locks and does not grant premature absence exemption',()=>{
+ const c=vm.createContext({structuredClone,Date,Intl,URL,console,document:{getElementById:()=>null},window:{addEventListener(){}}});
+ vm.runInContext(fs.readFileSync(new URL('../dist/app.js',import.meta.url),'utf8'),c);
+ const run=x=>vm.runInContext(x,c);
+ run("v8={enabled:true,lockedMonths:['2026-02'],reservedCodes:['VVN-003','VVN-009']};appData.students=[{id:'a',studentCode:'VVN-001',status:'Đang học',baseFee:300000,discount:0}];");
+ assert.equal(run('nextCode()'),'VVN-010');
+ assert.equal(run("monthLocked('2026-02')"),true);
+ run("getStudentAbsenceRate=()=>100");
+ assert.equal(run('feeInfo(appData.students[0],currentMonthVN()).isExempt'),false);
+});

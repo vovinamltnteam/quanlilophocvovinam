@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {PGlite} from '@electric-sql/pglite';
+import {useTestPool} from '../server/db.mjs';
+import {handle} from '../api/vovinam.mjs';
+import {dateVN,emptyState,normalizeState,applyAdmin,mergeCoach} from '../server/domain.mjs';
+const src=fs.readFileSync(new URL('../dist/app.js',import.meta.url),'utf8');
+const origin='http://localhost:8080';
+const base={clb:'A',belt:'Lam đai',status:'Đang học',baseFee:300000,discount:0,phone:'0911111111',cccd:'123456789012',address:'private'};
+const student=(id,extra={})=>({...base,id,studentCode:'VVN-'+id,name:'Test '+id,...extra});
+test('Admin preview API preserves admin session, scopes all roles and theory, validates read-only requests',async()=>{
+ process.env.NODE_ENV='test';process.env.ADMIN_SETUP_TOKEN='role-preview-local-test-token-0123456789';
+ const db=new PGlite();
+ try{
+   await db.exec('create role anon;create role authenticated;');
+   for(const name of ['001_init.sql','002_parent_accounts.sql','003_theory_files.sql','004_theory_multiple_belts.sql'])await db.exec(fs.readFileSync(new URL('../sql/'+name,import.meta.url),'utf8'));
+   useTestPool({query:(...x)=>db.query(...x),connect:async()=>({query:(...x)=>db.query(...x),release(){}})});
+   async function api(action,params={},cookie='',status=200){
+    const res=await handle(new Request(origin+'/api/vovinam',{method:'POST',headers:{'content-type':'application/json',origin,cookie,'x-vercel-forwarded-for':'192.0.2.90'},body:JSON.stringify({action,...params})}));
+    const result=await res.json();assert.equal(res.status,status,action+': '+JSON.stringify(result).slice(0,250));
+    return {...result,header:res.headers.get('set-cookie'),cookie:res.headers.get('set-cookie')?.split(';')[0]||cookie};
+   }
+   let a=await api('setup',{setupToken:process.env.ADMIN_SETUP_TOKEN,username:'previewadmin',name:'Admin',password:'TestAdmin123456'});
+   const pupils=[student('a'),student('b',{clb:'B',phone:'0922222222',belt:'Tự vệ'}),student('c',{clb:'C'})];
+   const day=dateVN(),m=day.slice(0,7);
+   a=await api('save',{revision:a.revision,data:{...a.data,students:pupils,tuition:{[m]:{a:{paid:true,paidAt:day,amount:300000,baseFee:300000,discount:0}}},attendance:{[m]:{a:{[day]:'C'},b:{[day]:'V'}}},bankInfo:{...a.data.bankInfo,accountNo:'9999'}}},a.cookie);
+   a=await api('account_create',{role:'coach',username:'coach.test',name:'HLV test',clubs:['A'],password:'CoachTemp123456'},a.cookie);
+   a=await api('parent_create',{username:base.phone,name:'Parent',studentIds:['a','c'],password:'ParentTemp1234'},a.cookie);
+   a=await api('student_password',{studentId:'a',password:'StudentTemp1234'},a.cookie);
+   const bytes=Buffer.from('%PDF-test');
+   const file=await api('theory_begin',{title:'Lam đai',belt:'Lam đai',filename:'study.pdf',size:bytes.length},a.cookie);
+   await api('theory_chunk',{fileId:file.fileId,index:0,content:bytes.toString('base64')},a.cookie);
+   await api('theory_finish',{fileId:file.fileId},a.cookie);
+   const sessionsBefore=await db.query('select token_hash,account_id from vovinam.sessions order by token_hash');
+   const rowsBefore=await db.query('select id,active,must_change,password_hash from vovinam.accounts order by id');
+   const initial=await api('me',{},a.cookie);
+   const preview=(role,target,operation='open',extra={},cookie=a.cookie,status=200)=>api('admin_preview',{role,target,operation,...extra},cookie,status);
+   const coach=await preview('coach','coach.test');
+   assert.equal(coach.header,null);assert.equal(coach.session.role,'coach');assert.equal(coach.session.mustChange,false);assert.equal(coach.preview.mustChange,true);
+   assert.deepEqual(coach.data.students.map(s=>s.id),['a']);assert.deepEqual(coach.data.tuition,{});assert.deepEqual(coach.data.ledger,[]);assert.equal(coach.data.bankInfo.accountNo,'');assert.equal('cccd' in coach.data.students[0],false);
+   const pupil=await preview('student','a');assert.equal(pupil.session.studentId,'a');assert.equal(pupil.preview.accountActive,true);assert.equal(pupil.data.tuition[m].a.paid,true);assert.deepEqual(pupil.data.students.map(s=>s.id),['a']);assert.equal('address' in pupil.data.students[0],false);
+   const noAccount=await preview('student','b');assert.equal(noAccount.preview.accountActive,false);assert.deepEqual(noAccount.data.students.map(s=>s.id),['b']);
+   const parent=await preview('parent',base.phone);assert.deepEqual(parent.data.students.map(s=>s.id),['a','c']);
+   assert.deepEqual((await preview('parent',base.phone,'refresh')).data,parent.data);
+   assert.equal((await preview('student','a','theory_list',{studentId:'a'})).files[0].id,file.fileId);
+   assert.equal((await preview('student','b','theory_list',{studentId:'b'})).files.length,0);
+   assert.equal((await preview('parent',base.phone,'theory_download',{studentId:'c',fileId:file.fileId,index:0})).content,bytes.toString('base64'));
+   await preview('parent',base.phone,'theory_list',{studentId:'b'},a.cookie,403);
+   await preview('coach','coach.test','theory_list',{studentId:'a'},a.cookie,403);
+   await preview('student','b','theory_download',{studentId:'b',fileId:file.fileId,index:0},a.cookie,404);
+   await preview('student','a','save',{data:{}},a.cookie,400);
+   await preview('student','a','password',{newPassword:'Anything123'},a.cookie,400);
+   await preview('admin','previewadmin','open',{},a.cookie,400);
+   await preview('student','missing','open',{},a.cookie,404);
+   await preview('parent','0933333333','open',{},a.cookie,404);
+   await preview('student','a','open',{},'',401);
+   assert.deepEqual((await db.query('select token_hash,account_id from vovinam.sessions order by token_hash')).rows,sessionsBefore.rows);
+   assert.deepEqual((await db.query('select id,active,must_change,password_hash from vovinam.accounts order by id')).rows,rowsBefore.rows);
+   const back=await api('me',{},a.cookie);assert.equal(back.session.role,'admin');assert.equal(back.revision,initial.revision);assert.deepEqual(back.data,initial.data);
+   assert.ok((await api('audit',{},a.cookie)).rows.some(r=>r.event==='role_preview:student:a'));
+   let realCoach=await api('login',{role:'coach',username:'coach.test',password:'CoachTemp123456'});
+   realCoach=await api('password',{oldPassword:'CoachTemp123456',newPassword:'ChangedCoach123'},realCoach.cookie);
+   await preview('student','a','open',{},realCoach.cookie,403);
+   a=await api('account_disable',{role:'coach',username:'coach.test'},a.cookie);
+   await preview('coach','coach.test','open',{},a.cookie,404);
+ }finally{await db.close();delete process.env.ADMIN_SETUP_TOKEN;}
+});
+
+test('Preview browser routes read calls to admin_preview, blocks all mutation calls and attendance edits',async()=>{
+ const context=vm.createContext({structuredClone,Intl,Date,URL,console,document:{getElementById:()=>null},window:{addEventListener(){}}});
+ vm.runInContext(src,context);const run=code=>vm.runInContext(code,context);
+ run(`let calls=[];requestApi=async (action,params)=>{calls.push({action,params});return {ok:true}};currentSession={role:'coach',clubs:['A']};rolePreview={role:'coach',target:'coach.test'};appData.students=[{id:'a',name:'Test',status:'Đang học',clb:'A'}];const day=dateVN();`);
+ await run("api('me')");await run("api('theory_list',{studentId:'a'})");
+ assert.equal(run("calls[0].action==='admin_preview'&&calls[0].params.operation==='refresh'&&calls[0].params.target==='coach.test'"),true);
+ for(const action of ['save','password','logout','student_delete','students_reset','theory_delete'])await assert.rejects(run("api("+JSON.stringify(action)+")"),/Không thể thay đổi/);
+ assert.equal(run('calls.length'),2);assert.equal(await run('saveAppData()'),false);
+ run("stageAttendance('a',day,'C');cycleAttendance('a',day);markAllAttendance('C')");
+ assert.equal(run("attendanceDrafts.size===0&&attendanceCellProps(appData.students[0],{key:day,dateLabel:day,dayLabel:'T2'},day).disabled"),true);
+ run("rolePreview=null;currentSession={role:'admin'}");await run("api('me')");assert.equal(run("calls.at(-1).action"),'me');
+});
+
+test('Enrollment boundary blocks new marks for Admin and HLV, preserves existing historical marks',()=>{
+ const m='2026-02',before='2026-02-03',after='2026-02-20',p=student('a',{enrollmentDate:'2026-02-10'});
+ const old=normalizeState({...emptyState(),students:[p],attendance:{[m]:{a:{[before]:'V'}}}});
+ assert.equal(applyAdmin(old,structuredClone(old)).attendance[m].a[before],'V');
+ let next=structuredClone(old);next.attendance[m].a[before]='C';
+ assert.throws(()=>applyAdmin(old,next),/trước ngày vào học/);
+ assert.throws(()=>mergeCoach(old,{role:'coach',clubs:['A']},next),/trước ngày vào học/);
+ next=structuredClone(old);next.attendance[m].a[after]='C';
+ assert.equal(applyAdmin(old,next).attendance[m].a[after],'C');
+ assert.equal(mergeCoach(old,{role:'coach',clubs:['A']},next).attendance[m].a[after],'C');
+ const added=structuredClone(old);added.students.push(student('b',{enrollmentDate:'2026-02-10'}));added.attendance[m].b={[before]:'V'};
+ assert.throws(()=>applyAdmin(old,added),/trước ngày vào học/);
+ const c=vm.createContext({structuredClone,Date,Intl,URL,console,document:{getElementById:()=>null},window:{addEventListener(){}}});vm.runInContext(src,c);
+ const run=x=>vm.runInContext(x,c);
+ run(`currentSession={role:'admin'};appData.students=[${JSON.stringify(p)}];appData.attendance=${JSON.stringify(old.attendance)};`);
+ assert.equal(run("canAttend(appData.students[0],'2026-02-03')"),false);
+ assert.equal(run("canAttend(appData.students[0],'2026-02-20')"),true);
+ assert.equal(run("attendanceMonthStudent(appData.students[0],'2026-01')"),false);
+ assert.equal(run("attendanceCellProps(appData.students[0],{key:'2026-02-03',dateLabel:'03/02',dayLabel:'T3'},dateVN()).disabled"),true);
+ assert.equal(run("attendanceRate(appData.students[0],[{key:'2026-02-03'}])"),0);
+});

@@ -12,3 +12,26 @@ test('Frontend starts empty, does not use browser as database, CSV and fee logic
   assert.ok(!source.includes('sessionStorage'));
   assert.ok(!source.includes('demo12345'));
 });
+
+test('Delete button uses dedicated API, confirms deletion, preserves history and does not mutate on failure',async()=>{
+  const context=vm.createContext({structuredClone,Intl,Date,URL,document:{getElementById(){return {value:''};}},window:{addEventListener(){}},console,confirm(){return true;}});
+  vm.runInContext(source,context);
+  vm.runInContext(`let calls=0, notices=[],renderCount=0;
+    showToast=(message)=>notices.push(message);setBusy=(value)=>{busy=value};renderStudents=()=>{renderCount++};
+    currentSession={role:'admin'};revision=2;
+    appData.students=[{id:'a',studentCode:'VVN-A',name:'A'}];
+    api=async(action,params)=>{calls++;if(action!=='student_delete'||params.studentId!=='a'||params.revision!==2)throw Error('wrong API action');throw Error('network failed')};
+  `,context);
+  await vm.runInContext(`permanentlyDeleteStudent('a')`,context);
+  assert.equal(vm.runInContext('appData.students.length===1&&calls===1',context),true);
+  vm.runInContext(`appData.attendance={'2026-12':{a:{'2026-12-01':'C'}}}`,context);
+  await vm.runInContext(`permanentlyDeleteStudent('a')`,context);
+  assert.equal(vm.runInContext('appData.students.length===1&&calls===1',context),true);
+  vm.runInContext(`appData.attendance={};confirm=()=>false`,context);
+  await vm.runInContext(`permanentlyDeleteStudent('a')`,context);
+  assert.equal(vm.runInContext('appData.students.length===1&&calls===1',context),true);
+  vm.runInContext(`confirm=()=>true;api=async(action,params)=>{calls++;return {data:{students:[]},session:{role:'admin'},revision:3}}`,context);
+  await vm.runInContext(`permanentlyDeleteStudent('a')`,context);
+  assert.equal(vm.runInContext('appData.students.length===0&&calls===2&&revision===3&&renderCount===1',context),true);
+  assert.ok(source.includes('data-lucide="trash-2"'));
+});

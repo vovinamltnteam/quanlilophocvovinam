@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {dateVN,emptyState,normalizeState,applyAdmin} from '../server/domain.mjs';
+const src=fs.readFileSync(new URL('../dist/app.js',import.meta.url),'utf8');
+const today=dateVN(),current=today.slice(0,7);
+const d=new Date(current+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()-1);
+const month=d.toISOString().slice(0,7),day=month+'-05',otherDay=month+'-03';
+const base={club:'CLB A',rate:100000,bonus:50000,paidDate:''};
+const unpaidA={...base,id:'a',name:'HLV A',days:{[otherDay]:1,[day]:3}};
+const unpaidB={...base,id:'b',name:'HLV B',days:{}};
+const paidC={...base,id:'c',name:'HLV C',days:{[day]:2},paidDate:today};
+function fixture(){
+ const elements=new Map(['coachPayrollSection','coachPayTableBody','coachPaySummary','coachPayMonthLabel','coachPayCashNote','coachPayBulkDate','coachPayBulkQty','coachPayBulkMark','coachPayBulkClear','coachPayBulkAll','coachPayBulkCount','coach-pay-select-a','coach-pay-select-b','coach-pay-select-c','coach-pay-selected-day-a','coach-pay-selected-day-b','coach-pay-selected-day-c','coachPaySelectedDayHeading','tab-tuition','attDaySelect','attClbFilter','attendanceSyncStatus','saveState'].map(id=>[id,{value:'',textContent:'',innerHTML:'',checked:false,disabled:false,classList:{toggle(){}}}]));
+ let server=normalizeState({...emptyState(),coachPayroll:{[month]:[unpaidA,unpaidB,paidC]}});
+ let allowConfirm=true;
+ const prompts=[];
+ const c=vm.createContext({structuredClone,Date,Intl,URL,console,confirm:msg=>{prompts.push(msg);return allowConfirm;},serverSave:raw=>{server=applyAdmin(server,raw);return structuredClone(server);},document:{getElementById:id=>elements.get(id)||null},window:{addEventListener(){},removeEventListener(){}},setTimeout:()=>1,clearTimeout(){}});
+ vm.runInContext(src,c);const run=x=>vm.runInContext(x,c);
+ run(`currentSession={role:'admin',id:'admin'};appData={...emptyData(),...${JSON.stringify(server)}};let saved=0,notices=[];getCurrentMonth=()=>'${month}';showToast=x=>notices.push(x);renderLedger=()=>renderCoachPayroll();saveAppData=async()=>{saved++;appData={...emptyData(),...serverSave(appData)};return true};renderCoachPayroll();`);
+ return {run,elements,prompts,cancel:()=>{allowConfirm=false;}};
+}
+test('Bulk HLV selection selects only unpaid HLV, uses a single save, sets rather than adds, and preserves another date, bonus and paid-ledger record',async()=>{
+ const {run,elements,prompts}=fixture();
+ assert.match(elements.get('coachPayTableBody').innerHTML,/coach-pay-select-c.*disabled/);
+ elements.get('coachPayBulkDate').value=day;elements.get('coachPayBulkQty').value='2';
+ run('selectAllCoachPayBulk(true)');
+ assert.equal(run('coachPayBulkSelection.size'),2);
+ assert.match(elements.get('coachPayBulkCount').textContent,/2\/2/);
+ assert.equal(elements.get('coachPayBulkMark').disabled,false);
+ assert.equal(elements.get('coach-pay-selected-day-a').textContent,'3');
+ assert.equal(elements.get('coach-pay-selected-day-c').textContent,'2');
+ assert.equal(await run("applyCoachPayBulk('mark')"),true);
+ assert.equal(run('saved'),1);
+ assert.equal(elements.get('coach-pay-selected-day-a').textContent,'2');
+ assert.equal(run(`coachPayRow('${month}','a').days['${day}']`),2);
+ assert.equal(run(`coachPayRow('${month}','b').days['${day}']`),2);
+ assert.equal(run(`coachPayRow('${month}','a').days['${otherDay}']`),1);
+ assert.equal(run(`coachPayRow('${month}','a').bonus`),50000);
+ assert.equal(run(`coachPayTotals(coachPayRow('${month}','a')).total`),350000);
+ assert.equal(run('appData.ledger[0].amount'),250000);
+ assert.match(prompts[0],/không cộng dồn/);
+ assert.equal(await run("applyCoachPayBulk('mark')"),false);assert.equal(run('saved'),1);
+ run("selectCoachPayBulk('b',false)");assert.equal(elements.get('coachPayBulkAll').indeterminate,true);
+ assert.equal(await run("applyCoachPayBulk('clear')"),true);assert.equal(run('saved'),2);
+ assert.equal(elements.get('coach-pay-selected-day-a').textContent,'0');
+ assert.equal(run(`coachPayRow('${month}','a').days['${day}']`),undefined);
+ assert.equal(run(`coachPayRow('${month}','b').days['${day}']`),2);
+ assert.equal(run(`coachPayRow('${month}','a').days['${otherDay}']`),1);
+ assert.equal(run(`coachPayRow('${month}','c').days['${day}']`),2);
+ assert.equal(run('appData.ledger[0].amount'),250000);
+ assert.match(prompts[1],/không xóa hồ sơ/);
+});
+test('HLV bulk rejects future/other month, zero and invalid quantities, rejects unauthorized roles, cancellation and clears selection across month changes',async()=>{
+ const {run,elements,cancel}=fixture();
+ elements.get('coachPayBulkDate').value=day;run('selectAllCoachPayBulk(true)');
+ for(const value of ['0','21','-3','1.5','']){elements.get('coachPayBulkQty').value=value;assert.equal(await run("applyCoachPayBulk('mark')"),false);}
+ elements.get('coachPayBulkQty').value='1';
+ for(const value of ['2099-01-01',today,'',month+'-99']){elements.get('coachPayBulkDate').value=value;assert.equal(await run("applyCoachPayBulk('mark')"),false);}
+ elements.get('coachPayBulkDate').value=day;
+ run("currentSession={role:'coach',id:'coach'}");assert.equal(await run("applyCoachPayBulk('clear')"),false);
+ run("currentSession={role:'admin',id:'admin'}");
+ cancel();assert.equal(await run("applyCoachPayBulk('clear')"),false);assert.equal(run('saved'),0);
+ run(`getCurrentMonth=()=>'${current}';renderCoachPayroll();`);assert.equal(run('coachPayBulkSelection.size'),0);
+ assert.equal(elements.get('coachPayBulkDate').value,today);
+});
+test('Môn sinh bulk clear only clears authorized, active pupils for selected day/club, preserves other dates and nonselected clubs',()=>{
+ const {run,elements,prompts}=fixture();
+ run(`currentSession={role:'coach',id:'coach',clubs:['A']};
+  appData.students=[{id:'a',name:'A',status:'Đang học',clb:'A'},{id:'b',name:'B',status:'Đang học',clb:'A'},{id:'c',name:'C',status:'Tạm nghỉ',clb:'A'},{id:'d',name:'D',status:'Đang học',clb:'B'}];
+  appData.attendance={'${month}':{a:{'${day}':'P','${otherDay}':'C'},b:{'${day}':'T'},c:{'${day}':'L'},d:{'${day}':'C'}}};
+  getScheduleDatesForMonth=()=>[{key:'${day}',dateLabel:'05'}];
+ `);
+ elements.get('attDaySelect').value=day;elements.get('attClbFilter').value='A';
+ run("markAllAttendance('')");assert.equal(run('attendanceDrafts.size'),2);
+ assert.equal(run(`attendanceValue('a','${day}')`),'');
+ assert.equal(run(`attendanceValue('b','${day}')`),'');
+ assert.equal(run(`attendanceValue('c','${day}')`),'L');
+ assert.equal(run(`attendanceValue('d','${day}')`),'C');
+ assert.equal(run(`withAttendanceDrafts(attendanceDrafts).attendance['${month}'].a['${otherDay}']`),'C');
+ assert.equal(run(`withAttendanceDrafts(attendanceDrafts).attendance['${month}'].a['${day}']`),undefined);
+ assert.match(prompts[0],/Xóa điểm danh ngày/);
+ run("markAllAttendance('C')");assert.equal(run(`attendanceValue('a','${day}')`),'C');
+ assert.equal(run(`attendanceValue('c','${day}')`),'L');
+ run('resetAttendanceQueue()');
+});
+test('Bulk toolbar exists for both attendance areas; HLV paid status stays protected',()=>{
+ assert.match(src,/attendanceBulkClear/);assert.match(src,/markAllAttendance\(''\)/);
+ assert.match(src,/coachPayBulkMark/);assert.match(src,/coachPayBulkClear/);
+ const before=normalizeState({...emptyState(),coachPayroll:{[month]:[paidC]}});
+ const next=structuredClone(before);delete next.coachPayroll[month][0].days[day];
+ assert.throws(()=>applyAdmin(before,next),/bị khóa/);
+});

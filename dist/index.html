@@ -524,9 +524,96 @@
     </main>
 
     <!-- FOOTER -->
-    <footer class="bg-vvnBlue text-blue-200 text-center py-4 text-xs border-t-2 border-vvnYellow mt-8">
-      Vovinam Manager · Hệ thống quản lý môn sinh
-    </footer>
+<footer id="vovinamCopyright" class="mt-8 border-t text-center">
+  <style>
+    #mainApp #vovinamCopyright {
+      padding: 20px 16px;
+      border-top: 1px solid #dbe5ef;
+      background: transparent;
+      font-size: 13px;
+      line-height: 1.65;
+      color: #64748b;
+    }
+
+    #vovinamCopyright .copyright-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+    }
+
+    #vovinamCopyright .copyright-brand {
+      font-weight: 750;
+      color: #173d65;
+    }
+
+    #vovinamCopyright .copyright-year {
+      font-weight: 500;
+      color: #64748b;
+    }
+
+    #vovinamCopyright .copyright-divider {
+      width: 2px;
+      height: 16px;
+      border-radius: 2px;
+      background: #d6a62f;
+    }
+
+    #vovinamCopyright .copyright-owner {
+      color: #173d65;
+      font-weight: 650;
+    }
+
+    .dark #mainApp #vovinamCopyright {
+      border-color: #334155;
+      color: #a5b4c7;
+    }
+
+    .dark #vovinamCopyright .copyright-brand,
+    .dark #vovinamCopyright .copyright-owner {
+      color: #dbeafe;
+    }
+
+    .dark #vovinamCopyright .copyright-year {
+      color: #a5b4c7;
+    }
+
+    @media (max-width: 600px) {
+      #vovinamCopyright .copyright-row {
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      #vovinamCopyright .copyright-divider {
+        display: none;
+      }
+    }
+  </style>
+
+  <div class="copyright-row">
+    <span class="copyright-brand">
+      Vovinam Manager
+      <span class="copyright-year">
+        © <span id="copyrightYear">2027</span>
+      </span>
+    </span>
+
+    <span class="copyright-divider" aria-hidden="true"></span>
+
+    <span>
+      Bản quyền thuộc về
+      <strong class="copyright-owner">
+        Thạc sĩ Lâm Thành Nhân
+      </strong>
+    </span>
+  </div>
+
+  <script>
+    document.getElementById("copyrightYear").textContent =
+      new Date().getFullYear();
+  </script>
+</footer>
   </div>
 
   <!-- MODAL: STUDENT (ADMIN) -->
